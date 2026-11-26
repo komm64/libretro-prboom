@@ -252,6 +252,17 @@ int wipe_ScreenWipe(int ticks)
    return !wipe_go;
 }
 
+/* Cancels an in-progress melt and releases its temporary buffers so a
+ * subsequent melt starts cleanly (used when unserializing a non-wipe state). */
+void wipe_Cancel(void)
+{
+  if (wipe_go)
+  {
+    wipe_exitMelt(0);
+    wipe_go = 0;
+  }
+}
+
 /* Stops any melt still in progress and drops the references to its
  * buffers.  Those buffers are reachable through screens[SRC_SCR] and
  * screens[DEST_SCR], which V_FreeScreens releases, so the next session

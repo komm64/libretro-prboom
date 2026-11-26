@@ -1066,6 +1066,7 @@ void P_ArchiveSpecials (void)
           memcpy (&tmp, th, sizeof(tmp));
           P_ClearThinkerPtrs(&tmp.thinker, 1);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
+          tmp.list = NULL;
           memcpy (save_p, &tmp, sizeof(tmp));
           save_p += sizeof(tmp);
           continue;
@@ -1114,6 +1115,7 @@ void P_ArchiveSpecials (void)
           memcpy (&tmp, th, sizeof(tmp));
           P_ClearThinkerPtrs(&tmp.thinker, 1);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
+          tmp.list = NULL;
           memcpy (save_p, &tmp, sizeof(tmp));
           save_p += sizeof(tmp);
           continue;
@@ -1233,6 +1235,7 @@ void P_ArchiveSpecials (void)
           memcpy (&tmp, th, sizeof(tmp));
           P_ClearThinkerPtrs(&tmp.thinker, 1);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
+          tmp.list = NULL;
           memcpy (save_p, &tmp, sizeof(tmp));
           save_p += sizeof(tmp);
           continue;
@@ -1265,6 +1268,7 @@ void P_ArchiveSpecials (void)
           memcpy (&tmp, th, sizeof(tmp));
           P_ClearThinkerPtrs(&tmp.thinker, 1);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
+          tmp.list = NULL;
           memcpy (save_p, &tmp, sizeof(tmp));
           save_p += sizeof(tmp);
           continue;

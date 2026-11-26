@@ -59,6 +59,8 @@
 #include "../src/lprintf.h"
 #include "../src/doomstat.h"
 #include "../src/m_cheat.h"
+#include "../src/m_menu.h"
+#include "../src/m_random.h"
 #include "../src/g_game.h"
 #include "../src/wi_stuff.h"
 #include "../src/p_tick.h"
@@ -1931,6 +1933,7 @@ void retro_run(void)
    {
       environ_cb(RETRO_ENVIRONMENT_SHUTDOWN, NULL);
       I_SafeExit(1);
+      in_retro_run = false;
       return;
    }
    D_DoomLoop();
@@ -3182,13 +3185,15 @@ struct extra_serialize {
   int32_t  analog_l_modulation_state[4];
   uint8_t  gamekeydown[NUMKEYS];
   ticcmd_t netcmds[MAXPLAYERS][BACKUPTICS];
-  g_extra_state_t  g_extra;
-  d_main_state_t   d_main;
-  st_save_state_t  st_state;
-  hu_save_state_t  hu_state;
-  r_smooth_state_t smooth_state;
-  s_sound_state_t  s_sound;
-  i_sound_state_t  i_sound;
+  g_extra_state_t      g_extra;
+  d_main_state_t       d_main;
+  m_menu_extra_state_t m_menu;
+  rng_t                rng;
+  st_save_state_t      st_state;
+  hu_save_state_t      hu_state;
+  r_smooth_state_t     smooth_state;
+  s_sound_state_t      s_sound;
+  i_sound_state_t      i_sound;
   /* Variable-size trailing sections (byte offsets from start of buffer). */
   uint32_t music_offset;
   uint32_t music_size;
@@ -3405,6 +3410,8 @@ bool retro_serialize(void *data_, size_t size)
   WI_Save(&extra->wi_state);
   G_SaveExtraState(&extra->g_extra);
   D_SaveExtraState(&extra->d_main);
+  M_SaveExtraState(&extra->m_menu);
+  extra->rng = rng;
   ST_SaveState(&extra->st_state);
   HU_SaveState(&extra->hu_state);
   R_SmoothPlaying_Save(&extra->smooth_state);
@@ -3526,6 +3533,8 @@ bool retro_unserialize(const void *data_, size_t size)
 
   G_LoadExtraState(&extra->g_extra);
   D_LoadExtraState(&extra->d_main);
+  M_LoadExtraState(&extra->m_menu);
+  rng = extra->rng;
   R_SmoothPlaying_Load(&extra->smooth_state);
   ST_LoadState(&extra->st_state);
   HU_LoadState(&extra->hu_state);

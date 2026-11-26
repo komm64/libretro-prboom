@@ -6302,6 +6302,55 @@ void M_Init(void)
   }
 }
 
+static menu_t *const all_menus[M_MENU_MAX_LASTON] = {
+  &MainDef,
+  &RavenMainDef,
+  &RavenFilesDef,
+  &ReadDef1,
+  &ReadDef2,
+  &HelpDef,
+  &ExtHelpDef,
+  &EpiDef,
+  &NewDef,
+  &ClassDef,
+  &LoadDef,
+  &SaveDef,
+  &OptionsDef,
+  &SoundDef,
+  &MouseDef,
+  &SetupDef,
+  &KeybndDef,
+  &WeaponDef,
+  &StatusHUDDef,
+  &AutoMapDef,
+  &EnemyDef,
+  &MessageDef,
+  &ChatStrDef,
+  &GeneralDef,
+  &CompatDef
+};
+
+void M_SaveExtraState(m_menu_extra_state_t *out)
+{
+  int i;
+
+  memset(out, 0, sizeof(*out));
+  out->quit_pressed  = quit_pressed ? 1 : 0;
+  out->quickSaveSlot = (int32_t)quickSaveSlot;
+  for (i = 0; i < M_MENU_MAX_LASTON; i++)
+    out->laston[i] = all_menus[i]->lastOn;
+}
+
+void M_LoadExtraState(const m_menu_extra_state_t *in)
+{
+  int i;
+
+  quit_pressed  = in->quit_pressed ? true : false;
+  quickSaveSlot = (int)in->quickSaveSlot;
+  for (i = 0; i < M_MENU_MAX_LASTON; i++)
+    all_menus[i]->lastOn = in->laston[i];
+}
+
 //
 // End of General Routines
 //

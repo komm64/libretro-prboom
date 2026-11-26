@@ -82,6 +82,18 @@ void M_ResetMenu(void);      // killough 11/98: reset main menu ordering
 
 void M_DrawCredits(void);    // killough 11/98
 
+#define M_MENU_MAX_LASTON 25
+
+typedef struct {
+  int32_t quit_pressed;
+  int32_t quickSaveSlot;
+  int16_t laston[M_MENU_MAX_LASTON];
+  int16_t pad;
+} m_menu_extra_state_t;
+
+void M_SaveExtraState(m_menu_extra_state_t *out);
+void M_LoadExtraState(const m_menu_extra_state_t *in);
+
 /* killough 8/15/98: warn about changes not being committed until next game */
 #define warn_about_changes(x) (warning_about_changes=(x), \
              print_warning_about_changes = 2)

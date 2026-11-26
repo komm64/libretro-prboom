@@ -2146,6 +2146,7 @@ void D_SaveExtraState(d_main_state_t *out)
   out->advancedemo   = advancedemo ? 1 : 0;
   out->demosequence  = (int32_t)demosequence;
   out->pagetic       = (int32_t)pagetic;
+  out->has_exited    = (int32_t)has_exited;
   if (pagename && pagename[0])
     strncpy(out->pagename, pagename, sizeof(out->pagename) - 1);
 }
@@ -2158,6 +2159,9 @@ void D_LoadExtraState(const d_main_state_t *in)
   advancedemo   = in->advancedemo ? TRUE : FALSE;
   demosequence  = (int)in->demosequence;
   pagetic       = (int)in->pagetic;
+  has_exited    = (int)in->has_exited;
+  if (!in_d_wipe)
+    wipe_Cancel();
   if (in->pagename[0])
   {
     memcpy(saved_pagename_buf, in->pagename, sizeof(saved_pagename_buf));

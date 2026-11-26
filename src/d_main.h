@@ -81,6 +81,7 @@ typedef struct {
   int32_t  advancedemo;
   int32_t  demosequence;
   int32_t  pagetic;
+  int32_t  has_exited;
   char     pagename[16];
 } d_main_state_t;
 
