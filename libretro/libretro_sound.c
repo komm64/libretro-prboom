@@ -1011,6 +1011,8 @@ void I_ShutdownSound(void)
    sfx_steps     = NULL;
    sfx_orig_rate = NULL;
    lengths_size  = 0;
+   sample_acc    = 0;
+   memset(channels, 0, sizeof(channels));
 }
 
 void I_InitSound(void)

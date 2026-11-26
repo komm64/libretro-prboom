@@ -569,6 +569,104 @@ int main(int argc, char **argv)
    if (!run_savepoint_check(&api, "e1m1_phase_b"))
       all_ok = 0;
 
+   /* Test 3: Divergent branch replay (save S0, run Branch A, restore S0,
+    * run a completely different Branch B with menu/combat/turning, restore S0,
+    * re-run Branch A and require byte-identical video, audio and state). */
+   {
+      unsigned char *s0 = NULL, *s0_re = NULL;
+      size_t s0_sz = 0, s0_re_sz = 0;
+      run_capture_t cap_a, cap_b;
+      size_t imm_diffs, final_diffs, first_imm = 0, first_final = 0;
+      int f, vid_diff = 0, aud_diff = 0, first_vid = -1, first_aud = -1;
+
+      s0 = do_serialize(&api, &s0_sz);
+      if (!s0 || !capture_run(&api, &cap_a))
+      {
+         fprintf(stderr, "[e1m1_divergent_branch] Branch A capture failed\n");
+         free(s0);
+         all_ok = 0;
+      }
+      else
+      {
+         /* Restore S0 and play a divergent Branch B (turning, firing, opening menu) */
+         if (!api.retro_unserialize(s0, s0_sz))
+         {
+            fprintf(stderr, "[e1m1_divergent_branch] restore before Branch B failed\n");
+            all_ok = 0;
+         }
+         for (i = 0; i < 30; i++)
+            step_frame(&api, (1u << RETRO_DEVICE_ID_JOYPAD_DOWN) |
+                             (1u << RETRO_DEVICE_ID_JOYPAD_LEFT) |
+                             (1u << RETRO_DEVICE_ID_JOYPAD_X));
+         for (i = 0; i < 4; i++)
+            step_frame(&api, (1u << RETRO_DEVICE_ID_JOYPAD_START));
+         for (i = 0; i < 10; i++)
+            step_frame(&api, (1u << RETRO_DEVICE_ID_JOYPAD_DOWN));
+         for (i = 0; i < 20; i++)
+            step_frame(&api, 0);
+
+         /* Restore S0 again, verify immediate re-serialize, then replay Branch A */
+         if (!api.retro_unserialize(s0, s0_sz))
+         {
+            fprintf(stderr, "[e1m1_divergent_branch] restore after Branch B failed\n");
+            all_ok = 0;
+         }
+         s0_re = do_serialize(&api, &s0_re_sz);
+         imm_diffs = s0_re ? count_diff_bytes(s0, s0_sz, s0_re, s0_re_sz, &first_imm) : 1;
+
+         if (!capture_run(&api, &cap_b))
+         {
+            fprintf(stderr, "[e1m1_divergent_branch] Branch A replay failed\n");
+            all_ok = 0;
+         }
+         else
+         {
+            for (f = 0; f < TEST_FRAMES; f++)
+            {
+               if (cap_a.video[f].size != cap_b.video[f].size ||
+                   (cap_a.video[f].size > 0 &&
+                    memcmp(cap_a.video[f].pixels, cap_b.video[f].pixels,
+                           cap_a.video[f].size) != 0))
+               {
+                  if (first_vid < 0) first_vid = f;
+                  vid_diff++;
+               }
+               if (cap_a.audio[f].frames != cap_b.audio[f].frames ||
+                   (cap_a.audio[f].frames > 0 &&
+                    memcmp(cap_a.audio[f].samples, cap_b.audio[f].samples,
+                           cap_a.audio[f].frames * 2 * sizeof(int16_t)) != 0))
+               {
+                  if (first_aud < 0) first_aud = f;
+                  aud_diff++;
+               }
+            }
+            final_diffs = count_diff_bytes(cap_a.final_state, cap_a.final_state_size,
+                                           cap_b.final_state, cap_b.final_state_size,
+                                           &first_final);
+            printf("=== e1m1_divergent_branch ===\n");
+            printf("state size               : %u bytes\n", (unsigned)s0_sz);
+            printf("immediate re-ser diffs   : %u bytes", (unsigned)imm_diffs);
+            if (imm_diffs) printf(" (first at offset %u)", (unsigned)first_imm);
+            printf("\n");
+            printf("video frames differing   : %d / %d", vid_diff, TEST_FRAMES);
+            if (first_vid >= 0) printf(" (first at frame %d)", first_vid);
+            printf("\n");
+            printf("audio frames differing   : %d / %d", aud_diff, TEST_FRAMES);
+            if (first_aud >= 0) printf(" (first at frame %d)", first_aud);
+            printf("\n");
+            printf("final state diffs        : %u bytes", (unsigned)final_diffs);
+            if (final_diffs) printf(" (first at offset %u)", (unsigned)first_final);
+            printf("\n");
+            if (imm_diffs != 0 || vid_diff != 0 || aud_diff != 0 || final_diffs != 0)
+               all_ok = 0;
+            free_capture(&cap_b);
+         }
+         free(s0_re);
+         free_capture(&cap_a);
+         free(s0);
+      }
+   }
+
    /* Session 2: title screen (non-level gamestate) */
    api.retro_unload_game();
    api.retro_deinit();

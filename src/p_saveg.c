@@ -438,13 +438,10 @@ void P_ArchiveThinkers (void)
         tmp.translation = NULL;
         tmp.state = (state_t *)(tmp.state - states);
 
-        if (raven)
-        {
-          if (tmp.lastenemy)
-            tmp.lastenemy = tmp.lastenemy->thinker.function.arg1 ==
-              (void (*)(void *))P_MobjThinker ?
-              (mobj_t *) tmp.lastenemy->thinker.prev : NULL;
-        }
+        if (tmp.lastenemy)
+          tmp.lastenemy = tmp.lastenemy->thinker.function.arg1 ==
+            (void (*)(void *))P_MobjThinker ?
+            (mobj_t *) tmp.lastenemy->thinker.prev : NULL;
 
         // killough 2/14/98: convert pointers into indices.
         // Fixes many savegame problems, by properly saving
