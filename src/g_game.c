@@ -291,11 +291,13 @@ static char g_nextmapname[9];
 // or reads it from the demo buffer.
 // If recording a demo, write it out
 //
+static int fudgef_c = 0;
+static gamestate_t g_prevgamestate;
+
 static INLINE signed char fudgef(signed char b)
 {
-  static int c;
   if (!b || !demo_compatibility || longtics) return b;
-  if (++c & 0x1f) return b;
+  if (++fudgef_c & 0x1f) return b;
   b |= 1; if (b>2) b-=2;
   return b;
 }
@@ -1004,7 +1006,6 @@ dbool   G_Responder (event_t* ev)
 void G_Ticker (void)
 {
   int i;
-  static gamestate_t prevgamestate;
 
   // CPhipps - player colour changing
   if (!demoplayback && mapcolor_plyr[consoleplayer] != mapcolor_me) {
@@ -1142,8 +1143,8 @@ void G_Ticker (void)
   }
 
   // cph - if the gamestate changed, we may need to clean up the old gamestate
-  if (gamestate != prevgamestate) {
-    switch (prevgamestate) {
+  if (gamestate != g_prevgamestate) {
+    switch (g_prevgamestate) {
     case GS_LEVEL:
       // This causes crashes at level end - Neil Stevens
       // The crash is because the sounds aren't stopped before freeing them
@@ -1158,7 +1159,7 @@ void G_Ticker (void)
     default:
       break;
     }
-    prevgamestate = gamestate;
+    g_prevgamestate = gamestate;
   }
 
   // e6y
@@ -2376,8 +2377,13 @@ void (CheckSaveGame)(size_t size, const char* file, int line)
 
   size += 1024;  // breathing room
   if (pos+size > savegamesize)
-    save_p = (savebuffer = realloc(savebuffer,
-           savegamesize += (size+1023) & ~1023)) + pos;
+    {
+      size_t old_size = savegamesize;
+      savegamesize += (size+1023) & ~1023;
+      savebuffer = realloc(savebuffer, savegamesize);
+      memset(savebuffer + old_size, 0, savegamesize - old_size);
+      save_p = savebuffer + pos;
+    }
 }
 
 /* killough 3/22/98: form savegame name in one location
@@ -2406,7 +2412,7 @@ static int G_DoSaveGameToSaveBuffer() {
 
   description = savedescription;
 
-  save_p = savebuffer = malloc(savegamesize);
+  save_p = savebuffer = calloc(1, savegamesize);
 
   CheckSaveGame(SAVESTRINGSIZE+VERSIONSIZE+sizeof(uint64_t));
   memcpy (save_p, description, SAVESTRINGSIZE);
@@ -2575,6 +2581,7 @@ bool G_DoSaveGameToBuffer(void *buf, size_t size) {
 
 
   memcpy(description_saved, savedescription, SAVEDESCLEN);
+  memset(savedescription, 0, SAVEDESCLEN);
   strcpy(savedescription, "BUFFER");
 
   length = G_DoSaveGameToSaveBuffer();
@@ -3831,4 +3838,74 @@ void G_Deinit(void)
    demolumpnum     = -1;
    forced_loadgame = FALSE;
    command_loadgame = FALSE;
+   fudgef_c        = 0;
+   g_prevgamestate = (gamestate_t)0;
+}
+
+void G_SaveExtraState(g_extra_state_t *out)
+{
+   int i, j;
+
+   memset(out, 0, sizeof(*out));
+   out->basetic           = (int32_t)basetic;
+   out->paused            = (int32_t)paused;
+   out->usergame          = usergame ? 1 : 0;
+   out->demoplayback      = demoplayback ? 1 : 0;
+   out->singledemo        = 0;
+   out->prevgamestate     = (int32_t)g_prevgamestate;
+   out->mousex            = (int32_t)mousex;
+   out->mousey            = (int32_t)mousey;
+   out->mlooky            = (int32_t)mlooky;
+   for (i = 0; i < 4; i++)
+      out->mousearray[i]  = mousearray[i] ? 1 : 0;
+   out->special_event     = (uint32_t)special_event;
+   out->savegameslot      = (uint32_t)savegameslot;
+   out->gamepad_lookdelta = (int32_t)gamepad_lookdelta;
+   out->pending_artifact  = (int32_t)pending_artifact;
+   out->inventory         = (int32_t)inventory;
+   out->inventoryTics     = (int32_t)inventoryTics;
+   out->fudgef_c          = (int32_t)fudgef_c;
+   out->bodyqueslot       = (int32_t)bodyqueslot;
+   out->d_skill           = (int32_t)d_skill;
+   out->d_episode         = (int32_t)d_episode;
+   out->d_map             = (int32_t)d_map;
+   for (i = 0; i < MAXPLAYERS; i++)
+      for (j = 0; j < BACKUPTICS && j < G_EXTRA_BACKUPTICS; j++)
+         out->consistancy[i][j] = (int16_t)consistancy[i][j];
+   memcpy(out->d_mapname, d_mapname, sizeof(d_mapname));
+   memcpy(out->g_nextmapname, g_nextmapname, sizeof(g_nextmapname));
+}
+
+void G_LoadExtraState(const g_extra_state_t *in)
+{
+   int i, j;
+
+   basetic           = (int)in->basetic;
+   paused            = (dbool)in->paused;
+   usergame          = in->usergame ? TRUE : FALSE;
+   demoplayback      = in->demoplayback ? TRUE : FALSE;
+   g_prevgamestate   = (gamestate_t)in->prevgamestate;
+   mousex            = (int)in->mousex;
+   mousey            = (int)in->mousey;
+   mlooky            = (int)in->mlooky;
+   for (i = 0; i < 4; i++)
+      mousearray[i]  = in->mousearray[i] ? TRUE : FALSE;
+   special_event     = (buttoncode_t)in->special_event;
+   savegameslot      = (uint8_t)in->savegameslot;
+   gamepad_lookdelta = (int)in->gamepad_lookdelta;
+   pending_artifact  = (int)in->pending_artifact;
+   inventory         = (int)in->inventory;
+   inventoryTics     = (int)in->inventoryTics;
+   fudgef_c          = (int)in->fudgef_c;
+   bodyqueslot       = (int)in->bodyqueslot;
+   d_skill           = (skill_t)in->d_skill;
+   d_episode         = (int)in->d_episode;
+   d_map             = (int)in->d_map;
+   for (i = 0; i < MAXPLAYERS; i++)
+      for (j = 0; j < BACKUPTICS && j < G_EXTRA_BACKUPTICS; j++)
+         consistancy[i][j] = (short)in->consistancy[i][j];
+   memcpy(d_mapname, in->d_mapname, sizeof(d_mapname));
+   d_mapname[sizeof(d_mapname) - 1] = '\0';
+   memcpy(g_nextmapname, in->g_nextmapname, sizeof(g_nextmapname));
+   g_nextmapname[sizeof(g_nextmapname) - 1] = '\0';
 }

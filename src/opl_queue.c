@@ -204,3 +204,40 @@ unsigned int OPL_Queue_Peek(opl_callback_queue_t *queue)
 
     return 0;
 }
+
+int OPL_Queue_Count(const opl_callback_queue_t *queue)
+{
+    return queue ? queue->num_entries : 0;
+}
+
+int OPL_Queue_Get(const opl_callback_queue_t *queue, int index,
+                  opl_callback_t *callback, void **data, unsigned int *time)
+{
+    if (!queue || index < 0 || index >= queue->num_entries)
+        return 0;
+    if (callback) *callback = queue->entries[index].callback;
+    if (data)     *data     = queue->entries[index].data;
+    if (time)     *time     = queue->entries[index].time;
+    return 1;
+}
+
+void OPL_Queue_SetRaw(opl_callback_queue_t *queue, int index,
+                      opl_callback_t callback, void *data, unsigned int time)
+{
+    if (!queue || index < 0 || index >= MAX_OPL_QUEUE)
+        return;
+    queue->entries[index].callback = callback;
+    queue->entries[index].data     = data;
+    queue->entries[index].time     = time;
+}
+
+void OPL_Queue_SetCount(opl_callback_queue_t *queue, int count)
+{
+    if (!queue)
+        return;
+    if (count < 0)
+        count = 0;
+    if (count > MAX_OPL_QUEUE)
+        count = MAX_OPL_QUEUE;
+    queue->num_entries = count;
+}

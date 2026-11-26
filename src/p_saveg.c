@@ -62,6 +62,18 @@ void P_SetSaveBufferEnd(const uint8_t *end)
 // Pads save_p to a 4-byte boundary
 //  so that the load/save works on SGI&Gecko.
 #define PADSAVEP()    do { save_p += (4 - ((uintptr_t) save_p & 3)) & 3; } while (0)
+#define PADSAVEP_ZERO() do { \
+  size_t _pad = (4 - ((uintptr_t) save_p & 3)) & 3; \
+  if (_pad) { memset(save_p, 0, _pad); save_p += _pad; } \
+} while (0)
+
+static void P_ClearThinkerPtrs(thinker_t *th, int keep_active_flag)
+{
+  void (*fn)(void *) = th->function.arg1;
+  memset(th, 0, sizeof(*th));
+  if (keep_active_flag && fn)
+    th->function.arg1 = (void (*)(void *))(uintptr_t)1;
+}
 //
 // P_ArchivePlayers
 //
@@ -82,8 +94,15 @@ void P_ArchivePlayers (void)
          * pointers, so the in-buffer member access was misaligned (UBSan;
          * faults on strict-alignment targets).  Bytes written are
          * identical, the savegame format is unchanged. */
-        PADSAVEP();
+        PADSAVEP_ZERO();
         tmp = players[i];
+        tmp.mo = NULL;
+        tmp.message = NULL;
+        tmp.attacker = NULL;
+        tmp.centermessage = NULL;
+        tmp.rain1 = NULL;
+        tmp.rain2 = NULL;
+        tmp.poisoner = NULL;
         for (j=0; j<NUMPSPRITES; j++)
           if (tmp.psprites[j].state)
             tmp.psprites[j].state =
@@ -152,7 +171,7 @@ void P_ArchiveWorld (void)
 
   CheckSaveGame(size); // killough
 
-  PADSAVEP();                // killough 3/22/98
+  PADSAVEP_ZERO();           // killough 3/22/98
 
   put = (short *)save_p;
 
@@ -395,7 +414,7 @@ void P_ArchiveThinkers (void)
         mobj_t tmp;
 
         *save_p++ = tc_mobj;
-        PADSAVEP();
+        PADSAVEP_ZERO();
 
         /* All pointer->index fixups happen in this aligned local copy,
          * which is then memcpy'd out, instead of patching through a
@@ -405,14 +424,22 @@ void P_ArchiveThinkers (void)
          * emitted bytes -- and therefore the savegame format -- are
          * identical for both layouts. */
         memcpy (&tmp, th, sizeof(tmp));
+        /* Strip live heap pointers reconstructed on load so consecutive
+         * serializations are byte-identical. */
+        P_ClearThinkerPtrs(&tmp.thinker, 0);
+        tmp.snext = NULL;
+        tmp.sprev = NULL;
+        tmp.bnext = NULL;
+        tmp.bprev = NULL;
+        tmp.subsector = NULL;
+        tmp.info = NULL;
+        tmp.touching_sectorlist = NULL;
+        tmp.user_vars = NULL;
+        tmp.translation = NULL;
         tmp.state = (state_t *)(tmp.state - states);
 
         if (raven)
         {
-          tmp.touching_sectorlist = NULL;
-          tmp.user_vars = NULL;
-          tmp.translation = NULL;
-
           if (tmp.lastenemy)
             tmp.lastenemy = tmp.lastenemy->thinker.function.arg1 ==
               (void (*)(void *))P_MobjThinker ?
@@ -551,10 +578,11 @@ void P_ArchiveThinkers (void)
       {
         acs_t tmp;
 
-        PADSAVEP();
+        PADSAVEP_ZERO();
         /* fixups in an aligned local, then one memcpy out (see the
          * specials archive above) */
         memcpy(&tmp, th, sizeof(tmp));
+        P_ClearThinkerPtrs(&tmp.thinker, 0);
 
         if (tmp.activator)
           tmp.activator = tmp.activator->thinker.function.arg1 ==
@@ -649,6 +677,7 @@ void P_UnArchiveThinkers (void)
   for (size = 1; *save_p++ == tc_mobj; size++)    // killough 2/14/98
     {
       mobj_t *mobj = Z_Malloc(sizeof(mobj_t), PU_LEVEL, NULL);
+      memset(mobj, 0, sizeof(mobj_t));
 
       // killough 2/14/98 -- insert pointers to thinkers into table, in order:
       mobj_p[size] = mobj;
@@ -1031,10 +1060,11 @@ void P_ArchiveSpecials (void)
           ceiling_t tmp;
         ceiling:                               // killough 2/14/98
           *save_p++ = tc_ceiling;
-          PADSAVEP();
+          PADSAVEP_ZERO();
           /* fixups in an aligned local, then one memcpy out: save_p is
            * only 4-aligned and these structs hold pointers (UBSan) */
           memcpy (&tmp, th, sizeof(tmp));
+          P_ClearThinkerPtrs(&tmp.thinker, 1);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
           memcpy (save_p, &tmp, sizeof(tmp));
           save_p += sizeof(tmp);
@@ -1045,10 +1075,11 @@ void P_ArchiveSpecials (void)
         {
           vldoor_t tmp;
           *save_p++ = tc_door;
-          PADSAVEP();
+          PADSAVEP_ZERO();
           /* fixups in an aligned local, then one memcpy out: save_p is
            * only 4-aligned and these structs hold pointers (UBSan) */
           memcpy (&tmp, th, sizeof(tmp));
+          P_ClearThinkerPtrs(&tmp.thinker, 0);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
           //jff 1/31/98 archive line remembered by door as well
           tmp.line = (line_t *) (tmp.line ? tmp.line-lines : -1);
@@ -1061,10 +1092,11 @@ void P_ArchiveSpecials (void)
         {
           floormove_t tmp;
           *save_p++ = tc_floor;
-          PADSAVEP();
+          PADSAVEP_ZERO();
           /* fixups in an aligned local, then one memcpy out: save_p is
            * only 4-aligned and these structs hold pointers (UBSan) */
           memcpy (&tmp, th, sizeof(tmp));
+          P_ClearThinkerPtrs(&tmp.thinker, 0);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
           memcpy (save_p, &tmp, sizeof(tmp));
           save_p += sizeof(tmp);
@@ -1076,10 +1108,11 @@ void P_ArchiveSpecials (void)
           plat_t tmp;
         plat:   // killough 2/14/98: added fix for original plat height above
           *save_p++ = tc_plat;
-          PADSAVEP();
+          PADSAVEP_ZERO();
           /* fixups in an aligned local, then one memcpy out: save_p is
            * only 4-aligned and these structs hold pointers (UBSan) */
           memcpy (&tmp, th, sizeof(tmp));
+          P_ClearThinkerPtrs(&tmp.thinker, 1);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
           memcpy (save_p, &tmp, sizeof(tmp));
           save_p += sizeof(tmp);
@@ -1090,10 +1123,11 @@ void P_ArchiveSpecials (void)
         {
           lightflash_t tmp;
           *save_p++ = tc_flash;
-          PADSAVEP();
+          PADSAVEP_ZERO();
           /* fixups in an aligned local, then one memcpy out: save_p is
            * only 4-aligned and these structs hold pointers (UBSan) */
           memcpy (&tmp, th, sizeof(tmp));
+          P_ClearThinkerPtrs(&tmp.thinker, 0);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
           memcpy (save_p, &tmp, sizeof(tmp));
           save_p += sizeof(tmp);
@@ -1104,10 +1138,11 @@ void P_ArchiveSpecials (void)
         {
           strobe_t tmp;
           *save_p++ = tc_strobe;
-          PADSAVEP();
+          PADSAVEP_ZERO();
           /* fixups in an aligned local, then one memcpy out: save_p is
            * only 4-aligned and these structs hold pointers (UBSan) */
           memcpy (&tmp, th, sizeof(tmp));
+          P_ClearThinkerPtrs(&tmp.thinker, 0);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
           memcpy (save_p, &tmp, sizeof(tmp));
           save_p += sizeof(tmp);
@@ -1118,10 +1153,11 @@ void P_ArchiveSpecials (void)
         {
           glow_t tmp;
           *save_p++ = tc_glow;
-          PADSAVEP();
+          PADSAVEP_ZERO();
           /* fixups in an aligned local, then one memcpy out: save_p is
            * only 4-aligned and these structs hold pointers (UBSan) */
           memcpy (&tmp, th, sizeof(tmp));
+          P_ClearThinkerPtrs(&tmp.thinker, 0);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
           memcpy (save_p, &tmp, sizeof(tmp));
           save_p += sizeof(tmp);
@@ -1133,10 +1169,11 @@ void P_ArchiveSpecials (void)
         {
           fireflicker_t tmp;
           *save_p++ = tc_flicker;
-          PADSAVEP();
+          PADSAVEP_ZERO();
           /* fixups in an aligned local, then one memcpy out: save_p is
            * only 4-aligned and these structs hold pointers (UBSan) */
           memcpy (&tmp, th, sizeof(tmp));
+          P_ClearThinkerPtrs(&tmp.thinker, 0);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
           memcpy (save_p, &tmp, sizeof(tmp));
           save_p += sizeof(tmp);
@@ -1148,8 +1185,9 @@ void P_ArchiveSpecials (void)
         {
           elevator_t tmp;               //jff 2/22/98
           *save_p++ = tc_elevator;
-          PADSAVEP();
+          PADSAVEP_ZERO();
           memcpy (&tmp, th, sizeof(tmp));
+          P_ClearThinkerPtrs(&tmp.thinker, 0);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
           memcpy (save_p, &tmp, sizeof(tmp));
           save_p += sizeof(tmp);
@@ -1159,9 +1197,12 @@ void P_ArchiveSpecials (void)
       // killough 3/7/98: Scroll effect thinkers
       if (th->function.arg1 == (void (*)(void *))T_Scroll)
         {
+          scroll_t tmp;
           *save_p++ = tc_scroll;
-          memcpy (save_p, th, sizeof(scroll_t));
-          save_p += sizeof(scroll_t);
+          memcpy (&tmp, th, sizeof(tmp));
+          P_ClearThinkerPtrs(&tmp.thinker, 0);
+          memcpy (save_p, &tmp, sizeof(tmp));
+          save_p += sizeof(tmp);
           continue;
         }
 
@@ -1169,9 +1210,13 @@ void P_ArchiveSpecials (void)
 
       if (th->function.arg1 == (void (*)(void *))T_Pusher)
         {
+          pusher_t tmp;
           *save_p++ = tc_pusher;
-          memcpy (save_p, th, sizeof(pusher_t));
-          save_p += sizeof(pusher_t);
+          memcpy (&tmp, th, sizeof(tmp));
+          P_ClearThinkerPtrs(&tmp.thinker, 0);
+          tmp.source = NULL;
+          memcpy (save_p, &tmp, sizeof(tmp));
+          save_p += sizeof(tmp);
           continue;
         }
 
@@ -1182,10 +1227,11 @@ void P_ArchiveSpecials (void)
         {
           plat_t tmp;
           *save_p++ = tc_hexenplat;
-          PADSAVEP();
+          PADSAVEP_ZERO();
           /* fixups in an aligned local, then one memcpy out: save_p is
            * only 4-aligned and these structs hold pointers (UBSan) */
           memcpy (&tmp, th, sizeof(tmp));
+          P_ClearThinkerPtrs(&tmp.thinker, 1);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
           memcpy (save_p, &tmp, sizeof(tmp));
           save_p += sizeof(tmp);
@@ -1197,10 +1243,11 @@ void P_ArchiveSpecials (void)
         {
           pillar_t tmp;
           *save_p++ = tc_pillar;
-          PADSAVEP();
+          PADSAVEP_ZERO();
           /* fixups in an aligned local, then one memcpy out: save_p is
            * only 4-aligned and these structs hold pointers (UBSan) */
           memcpy (&tmp, th, sizeof(tmp));
+          P_ClearThinkerPtrs(&tmp.thinker, 0);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
           memcpy (save_p, &tmp, sizeof(tmp));
           save_p += sizeof(tmp);
@@ -1212,10 +1259,11 @@ void P_ArchiveSpecials (void)
         {
           ceiling_t tmp;
           *save_p++ = tc_hexenceiling;
-          PADSAVEP();
+          PADSAVEP_ZERO();
           /* fixups in an aligned local, then one memcpy out: save_p is
            * only 4-aligned and these structs hold pointers (UBSan) */
           memcpy (&tmp, th, sizeof(tmp));
+          P_ClearThinkerPtrs(&tmp.thinker, 1);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
           memcpy (save_p, &tmp, sizeof(tmp));
           save_p += sizeof(tmp);
@@ -1227,10 +1275,11 @@ void P_ArchiveSpecials (void)
         {
           vldoor_t tmp;
           *save_p++ = tc_hexendoor;
-          PADSAVEP();
+          PADSAVEP_ZERO();
           /* fixups in an aligned local, then one memcpy out: save_p is
            * only 4-aligned and these structs hold pointers (UBSan) */
           memcpy (&tmp, th, sizeof(tmp));
+          P_ClearThinkerPtrs(&tmp.thinker, 0);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
           memcpy (save_p, &tmp, sizeof(tmp));
           save_p += sizeof(tmp);
@@ -1242,10 +1291,11 @@ void P_ArchiveSpecials (void)
         {
           light_t tmp;
           *save_p++ = tc_hexenlight;
-          PADSAVEP();
+          PADSAVEP_ZERO();
           /* fixups in an aligned local, then one memcpy out: save_p is
            * only 4-aligned and these structs hold pointers (UBSan) */
           memcpy (&tmp, th, sizeof(tmp));
+          P_ClearThinkerPtrs(&tmp.thinker, 0);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
           memcpy (save_p, &tmp, sizeof(tmp));
           save_p += sizeof(tmp);
@@ -1257,10 +1307,11 @@ void P_ArchiveSpecials (void)
         {
           planeWaggle_t tmp;
           *save_p++ = tc_floorwaggle;
-          PADSAVEP();
+          PADSAVEP_ZERO();
           /* fixups in an aligned local, then one memcpy out: save_p is
            * only 4-aligned and these structs hold pointers (UBSan) */
           memcpy (&tmp, th, sizeof(tmp));
+          P_ClearThinkerPtrs(&tmp.thinker, 0);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
           memcpy (save_p, &tmp, sizeof(tmp));
           save_p += sizeof(tmp);
@@ -1271,28 +1322,37 @@ void P_ArchiveSpecials (void)
        * pointer, so they need no sector/pointer swizzle -- copy them whole. */
       if (th->function.arg1 == (void (*)(void *))T_RotatePoly)
         {
+          polyevent_t tmp;
           *save_p++ = tc_rotatepoly;
-          PADSAVEP();
-          memcpy (save_p, th, sizeof(polyevent_t));
-          save_p += sizeof(polyevent_t);
+          PADSAVEP_ZERO();
+          memcpy (&tmp, th, sizeof(tmp));
+          P_ClearThinkerPtrs(&tmp.thinker, 0);
+          memcpy (save_p, &tmp, sizeof(tmp));
+          save_p += sizeof(tmp);
           continue;
         }
 
       if (th->function.arg1 == (void (*)(void *))T_MovePoly)
         {
+          polyevent_t tmp;
           *save_p++ = tc_movepoly;
-          PADSAVEP();
-          memcpy (save_p, th, sizeof(polyevent_t));
-          save_p += sizeof(polyevent_t);
+          PADSAVEP_ZERO();
+          memcpy (&tmp, th, sizeof(tmp));
+          P_ClearThinkerPtrs(&tmp.thinker, 0);
+          memcpy (save_p, &tmp, sizeof(tmp));
+          save_p += sizeof(tmp);
           continue;
         }
 
       if (th->function.arg1 == (void (*)(void *))T_PolyDoor)
         {
+          polydoor_t tmp;
           *save_p++ = tc_polydoor;
-          PADSAVEP();
-          memcpy (save_p, th, sizeof(polydoor_t));
-          save_p += sizeof(polydoor_t);
+          PADSAVEP_ZERO();
+          memcpy (&tmp, th, sizeof(tmp));
+          P_ClearThinkerPtrs(&tmp.thinker, 0);
+          memcpy (save_p, &tmp, sizeof(tmp));
+          save_p += sizeof(tmp);
           continue;
         }
     }
@@ -1985,4 +2045,160 @@ void P_UnArchiveSounds(void)
       SN_ChangeNodeData(0, seqOffset, delayTics, volume, soundID);
     i++;
   }
+}
+
+/* Supplemental per-mobj interpolation state (PrevX/PrevY/PrevZ),
+ * player attacker indices, and active switch buttons for frame-exact
+ * libretro save states without altering the PrBoom 2.4.4 .dsg format. */
+typedef struct {
+  int32_t line_idx;
+  int32_t where;
+  int32_t btexture;
+  int32_t btimer;
+} p_button_wire_t;
+
+typedef struct {
+  uint32_t        attacker_idx[MAXPLAYERS];
+  p_button_wire_t buttons[MAXBUTTONS];
+  uint32_t        mobj_count;
+} p_mobj_extra_hdr_t;
+
+typedef struct {
+  fixed_t prevx;
+  fixed_t prevy;
+  fixed_t prevz;
+} p_mobj_prev_t;
+
+size_t P_SerializeMobjExtras(void *dest, size_t cap)
+{
+  p_mobj_extra_hdr_t hdr;
+  thinker_t *th;
+  uint32_t count = 0;
+  size_t need;
+  uint8_t *p;
+  int i;
+
+  if (thinkercap.next != NULL)
+  {
+    for (th = thinkercap.next; th != &thinkercap; th = th->next)
+      if (th->function.arg1 == (void (*)(void *))P_MobjThinker)
+        count++;
+  }
+
+  need = sizeof(hdr) + (size_t)count * sizeof(p_mobj_prev_t);
+  if (!dest)
+    return need;
+  if (cap < need)
+    return 0;
+
+  memset(&hdr, 0, sizeof(hdr));
+  hdr.mobj_count = count;
+
+  /* Map each player->attacker pointer to its 1-based mobj thinker index. */
+  if (thinkercap.next != NULL)
+  {
+    uint32_t idx = 0;
+    for (th = thinkercap.next; th != &thinkercap; th = th->next)
+    {
+      if (th->function.arg1 == (void (*)(void *))P_MobjThinker)
+      {
+        idx++;
+        for (i = 0; i < MAXPLAYERS; i++)
+          if (playeringame[i] && players[i].attacker == (mobj_t *)th)
+            hdr.attacker_idx[i] = idx;
+      }
+    }
+  }
+
+  for (i = 0; i < MAXBUTTONS; i++)
+  {
+    hdr.buttons[i].line_idx = -1;
+    if (buttonlist[i].btimer && buttonlist[i].line && lines)
+    {
+      hdr.buttons[i].line_idx = (int32_t)(buttonlist[i].line - lines);
+      hdr.buttons[i].where    = (int32_t)buttonlist[i].where;
+      hdr.buttons[i].btexture = (int32_t)buttonlist[i].btexture;
+      hdr.buttons[i].btimer   = (int32_t)buttonlist[i].btimer;
+    }
+  }
+
+  p = (uint8_t *)dest;
+  memcpy(p, &hdr, sizeof(hdr));
+  p += sizeof(hdr);
+
+  if (thinkercap.next != NULL)
+  {
+    for (th = thinkercap.next; th != &thinkercap; th = th->next)
+    {
+      if (th->function.arg1 == (void (*)(void *))P_MobjThinker)
+      {
+        const mobj_t *mo = (const mobj_t *)th;
+        p_mobj_prev_t rec;
+        rec.prevx = mo->PrevX;
+        rec.prevy = mo->PrevY;
+        rec.prevz = mo->PrevZ;
+        memcpy(p, &rec, sizeof(rec));
+        p += sizeof(rec);
+      }
+    }
+  }
+  return need;
+}
+
+int P_UnserializeMobjExtras(const void *src, size_t size)
+{
+  p_mobj_extra_hdr_t hdr;
+  const uint8_t *p;
+  thinker_t *th;
+  uint32_t idx = 0;
+  int i;
+
+  if (size < sizeof(hdr))
+    return 0;
+  memcpy(&hdr, src, sizeof(hdr));
+  if (size < sizeof(hdr) + (size_t)hdr.mobj_count * sizeof(p_mobj_prev_t))
+    return 0;
+
+  for (i = 0; i < MAXPLAYERS; i++)
+    players[i].attacker = NULL;
+
+  memset(buttonlist, 0, sizeof(buttonlist));
+  for (i = 0; i < MAXBUTTONS; i++)
+  {
+    int lidx = (int)hdr.buttons[i].line_idx;
+    if (hdr.buttons[i].btimer && lines && lidx >= 0 && lidx < numlines)
+    {
+      buttonlist[i].line     = &lines[lidx];
+      buttonlist[i].where    = (bwhere_e)hdr.buttons[i].where;
+      buttonlist[i].btexture = (int)hdr.buttons[i].btexture;
+      buttonlist[i].btimer   = (int)hdr.buttons[i].btimer;
+      buttonlist[i].soundorg = (mobj_t *)&lines[lidx].soundorg;
+    }
+  }
+
+  p = (const uint8_t *)src + sizeof(hdr);
+  if (thinkercap.next != NULL)
+  {
+    for (th = thinkercap.next; th != &thinkercap; th = th->next)
+    {
+      if (th->function.arg1 == (void (*)(void *))P_MobjThinker)
+      {
+        mobj_t *mo = (mobj_t *)th;
+        idx++;
+        if (idx <= hdr.mobj_count)
+        {
+          p_mobj_prev_t rec;
+          memcpy(&rec, p, sizeof(rec));
+          p += sizeof(rec);
+          mo->PrevX = rec.prevx;
+          mo->PrevY = rec.prevy;
+          mo->PrevZ = rec.prevz;
+        }
+        for (i = 0; i < MAXPLAYERS; i++)
+          if (playeringame[i] && hdr.attacker_idx[i] == idx)
+            players[i].attacker = mo;
+      }
+    }
+  }
+  return 1;
 }

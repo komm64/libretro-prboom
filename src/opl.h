@@ -127,4 +127,12 @@ void OPL_SetCallback(unsigned int ms, opl_callback_t callback, void *data);
 
 void OPL_ClearCallbacks(void);
 
+#include <stddef.h>
+size_t OPL_SerializeChipAndResampler(void *dest, size_t cap);
+int OPL_UnserializeChipAndResampler(const void *src, size_t size);
+int OPL_CallbackCount(void);
+int OPL_GetCallbackEntry(int index, void **data, unsigned int *time);
+void OPL_SetCallbackEntry(int index, opl_callback_t cb, void *data, unsigned int time);
+void OPL_SetCallbackCount(int count);
+
 #endif

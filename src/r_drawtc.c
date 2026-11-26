@@ -147,6 +147,18 @@ static const uint8_t *tc_tempfuzzmap;
 static int      tc_fuzzoffset[50];          /* TC_FUZZTABLE */
 static int      tc_fuzzpos = 0;
 
+int R_GetFuzzPosTC(void)
+{
+   return tc_fuzzpos;
+}
+
+void R_SetFuzzPosTC(int pos)
+{
+   if (pos < 0 || pos >= 50)
+      pos = 0;
+   tc_fuzzpos = pos;
+}
+
 /* Raven translucent-sprite state.  The setters below vid_mode-dispatch the
  * flush-pointer trio to the correct per-format kernels. */
 static int  tc_tl_alpha    = 16;

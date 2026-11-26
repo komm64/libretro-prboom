@@ -62,5 +62,7 @@ void R_ActivateSectorInterpolations(void);
 void R_ActivateThinkerInterpolations(thinker_t *th);
 void R_StopInterpolationIfNeeded(thinker_t *th);
 
+size_t R_SerializeInterpolations(void *dest, size_t cap);
+int    R_UnserializeInterpolations(const void *src, size_t size);
 
 #endif

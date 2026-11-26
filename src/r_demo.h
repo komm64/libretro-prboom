@@ -47,4 +47,14 @@ void R_SmoothPlaying_Add(int delta);
 angle_t R_SmoothPlaying_Get(angle_t defangle);
 void R_ResetAfterTeleport(player_t *player);
 
+typedef struct {
+  int32_t  turns[SMOOTH_PLAYING_MAXFACTOR];
+  int64_t  sum;
+  int32_t  index;
+  uint32_t angle;
+} r_smooth_state_t;
+
+void R_SmoothPlaying_Save(r_smooth_state_t *out);
+void R_SmoothPlaying_Load(const r_smooth_state_t *in);
+
 #endif

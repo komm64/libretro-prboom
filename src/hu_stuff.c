@@ -1650,3 +1650,62 @@ dbool HU_Responder(event_t *ev)
   }
   return eatkey;
 }
+
+void HU_SaveState(hu_save_state_t *out)
+{
+  int i;
+
+  memset(out, 0, sizeof(*out));
+  out->message_on                = message_on ? 1 : 0;
+  out->message_list              = message_list ? 1 : 0;
+  out->message_nottobefuckedwith = message_nottobefuckedwith ? 1 : 0;
+  out->message_dontfuckwithme    = message_dontfuckwithme ? 1 : 0;
+  out->message_counter           = message_counter;
+  out->chat_on                   = chat_on ? 1 : 0;
+  out->headsupactive             = headsupactive ? 1 : 0;
+  out->w_msg_cl                  = w_message.cl;
+  out->w_msg_laston              = w_message.laston ? 1 : 0;
+  out->w_msg_h                   = w_message.h;
+
+  for (i = 0; i < HU_SAVE_MAXLINES && i < HU_MAXLINES; i++)
+  {
+    int len = w_message.l[i].len;
+    if (len < 0) len = 0;
+    if (len >= HU_SAVE_LINELEN) len = HU_SAVE_LINELEN - 1;
+    out->line_len[i]         = len;
+    out->line_needsupdate[i] = w_message.l[i].needsupdate;
+    if (len > 0)
+      memcpy(out->line_text[i], w_message.l[i].l, (size_t)len);
+    out->line_text[i][len] = '\0';
+  }
+}
+
+void HU_LoadState(const hu_save_state_t *in)
+{
+  int i;
+
+  plr                       = &players[displayplayer];
+  message_on                = in->message_on ? TRUE : FALSE;
+  message_list              = in->message_list ? TRUE : FALSE;
+  message_nottobefuckedwith = in->message_nottobefuckedwith ? TRUE : FALSE;
+  message_dontfuckwithme    = in->message_dontfuckwithme ? TRUE : FALSE;
+  message_counter           = in->message_counter;
+  chat_on                   = in->chat_on ? TRUE : FALSE;
+  headsupactive             = in->headsupactive ? TRUE : FALSE;
+  w_message.cl              = in->w_msg_cl;
+  w_message.laston          = in->w_msg_laston ? TRUE : FALSE;
+  w_message.h               = in->w_msg_h;
+
+  for (i = 0; i < HU_SAVE_MAXLINES && i < HU_MAXLINES; i++)
+  {
+    int len = in->line_len[i];
+    if (len < 0) len = 0;
+    if (len >= HU_SAVE_LINELEN) len = HU_SAVE_LINELEN - 1;
+    w_message.l[i].len         = len;
+    w_message.l[i].needsupdate = in->line_needsupdate[i];
+    memset(w_message.l[i].l, 0, sizeof(w_message.l[i].l));
+    if (len > 0)
+      memcpy(w_message.l[i].l, in->line_text[i], (size_t)len);
+    w_message.l[i].l[len] = '\0';
+  }
+}

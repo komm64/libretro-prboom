@@ -225,4 +225,35 @@ extern char savedescription[SAVEDESCLEN];  // Description to save in savegame
 /* cph - compatibility level strings */
 extern const char * comp_lev_str[];
 
+#define G_EXTRA_BACKUPTICS 12
+typedef struct {
+  int32_t  basetic;
+  int32_t  paused;
+  int32_t  usergame;
+  int32_t  demoplayback;
+  int32_t  singledemo;
+  int32_t  prevgamestate;
+  int32_t  mousex;
+  int32_t  mousey;
+  int32_t  mlooky;
+  int32_t  mousearray[4];
+  uint32_t special_event;
+  uint32_t savegameslot;
+  int32_t  gamepad_lookdelta;
+  int32_t  pending_artifact;
+  int32_t  inventory;
+  int32_t  inventoryTics;
+  int32_t  fudgef_c;
+  int32_t  bodyqueslot;
+  int32_t  d_skill;
+  int32_t  d_episode;
+  int32_t  d_map;
+  int16_t  consistancy[MAXPLAYERS][G_EXTRA_BACKUPTICS];
+  char     d_mapname[12];
+  char     g_nextmapname[12];
+} g_extra_state_t;
+
+void G_SaveExtraState(g_extra_state_t *out);
+void G_LoadExtraState(const g_extra_state_t *in);
+
 #endif

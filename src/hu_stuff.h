@@ -92,4 +92,25 @@ extern dbool   hud_showstats;   /* show secrets/items/kills stats */
 extern dbool   hud_showkeys;    /* show keys HUD line */
 extern dbool   hud_showweapons; /* show weapons HUD line */
 
+#define HU_SAVE_MAXLINES 4
+#define HU_SAVE_LINELEN  128
+typedef struct {
+  int32_t  message_on;
+  int32_t  message_list;
+  int32_t  message_nottobefuckedwith;
+  int32_t  message_dontfuckwithme;
+  int32_t  message_counter;
+  int32_t  chat_on;
+  int32_t  headsupactive;
+  int32_t  w_msg_cl;
+  int32_t  w_msg_laston;
+  int32_t  w_msg_h;
+  int32_t  line_len[HU_SAVE_MAXLINES];
+  int32_t  line_needsupdate[HU_SAVE_MAXLINES];
+  char     line_text[HU_SAVE_MAXLINES][HU_SAVE_LINELEN];
+} hu_save_state_t;
+
+void HU_SaveState(hu_save_state_t *out);
+void HU_LoadState(const hu_save_state_t *in);
+
 #endif

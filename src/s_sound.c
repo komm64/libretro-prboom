@@ -1176,3 +1176,195 @@ static int S_getChannel(void *origin, sfxinfo_t *sfxinfo, int is_pickup)
   c->is_pickup = is_pickup;         // killough 4/25/98
   return cnum;
 }
+
+#include "p_tick.h"
+#include "r_state.h"
+
+static void S_EncodeOrigin(const void *origin, uint8_t *kind, int32_t *idx)
+{
+  *kind = 0;
+  *idx  = 0;
+  if (!origin)
+    return;
+
+  if (sectors && numsectors > 0)
+  {
+    const char *p = (const char *)origin;
+    const char *s0 = (const char *)&sectors[0].soundorg;
+    const char *sn = (const char *)&sectors[numsectors - 1].soundorg;
+    if (p >= s0 && p <= sn)
+    {
+      size_t diff = (size_t)(p - s0);
+      if (diff % sizeof(sector_t) == 0)
+      {
+        *kind = 2;
+        *idx  = (int32_t)(diff / sizeof(sector_t));
+        return;
+      }
+    }
+  }
+
+  if (lines && numlines > 0)
+  {
+    const char *p = (const char *)origin;
+    const char *l0 = (const char *)&lines[0].soundorg;
+    const char *ln = (const char *)&lines[numlines - 1].soundorg;
+    if (p >= l0 && p <= ln)
+    {
+      size_t diff = (size_t)(p - l0);
+      if (diff % sizeof(line_t) == 0)
+      {
+        *kind = 3;
+        *idx  = (int32_t)(diff / sizeof(line_t));
+        return;
+      }
+    }
+  }
+
+  if (thinkercap.next != NULL)
+  {
+    thinker_t *th;
+    int32_t mobj_idx = 0;
+    for (th = thinkercap.next; th != &thinkercap; th = th->next)
+    {
+      if (th->function.arg1 == (void (*)(void *))P_MobjThinker)
+      {
+        mobj_idx++;
+        if ((const void *)th == origin)
+        {
+          *kind = 1;
+          *idx  = mobj_idx;
+          return;
+        }
+      }
+    }
+  }
+}
+
+static void *S_DecodeOrigin(uint8_t kind, int32_t idx)
+{
+  if (kind == 2 && sectors && idx >= 0 && idx < numsectors)
+    return &sectors[idx].soundorg;
+  if (kind == 3 && lines && idx >= 0 && idx < numlines)
+    return &lines[idx].soundorg;
+  if (kind == 1 && idx > 0 && thinkercap.next != NULL)
+  {
+    thinker_t *th;
+    int32_t cur = 0;
+    for (th = thinkercap.next; th != &thinkercap; th = th->next)
+    {
+      if (th->function.arg1 == (void (*)(void *))P_MobjThinker)
+      {
+        cur++;
+        if (cur == idx)
+          return th;
+      }
+    }
+  }
+  return NULL;
+}
+
+void S_SaveState(s_sound_state_t *out)
+{
+  int i;
+
+  memset(out, 0, sizeof(*out));
+  out->mus_paused          = mus_paused ? 1 : 0;
+  out->mus_playing_looping = mus_playing_looping;
+  out->mus_playing_idx     = -1;
+  out->mus_playing_lumpnum = -1;
+
+  if (mus_playing)
+  {
+    int idx = (int)(mus_playing - S_music);
+    if (idx >= 0 && idx < num_music)
+    {
+      out->mus_playing_idx     = idx;
+      out->mus_playing_lumpnum = mus_playing->lumpnum;
+    }
+  }
+
+  out->num_channels = (numChannels < S_SOUND_MAX_CHANNELS) ? numChannels : S_SOUND_MAX_CHANNELS;
+  if (!nosfxparm && channels)
+  {
+    for (i = 0; i < out->num_channels; i++)
+    {
+      if (channels[i].sfxinfo)
+      {
+        out->channels[i].sfx_id    = (int32_t)(channels[i].sfxinfo - S_sfx);
+        S_EncodeOrigin(channels[i].origin,
+                       &out->channels[i].origin_kind,
+                       &out->channels[i].origin_index);
+        out->channels[i].handle    = channels[i].handle;
+        out->channels[i].is_pickup = channels[i].is_pickup;
+        out->channels[i].priority  = channels[i].priority;
+        out->channels[i].volscale  = channels[i].volscale;
+      }
+    }
+  }
+}
+
+void S_LoadState(const s_sound_state_t *in)
+{
+  int i, n;
+
+  /* Restore active music track before backend state unserialize runs. */
+  if (!nomusicparm)
+  {
+    if (in->mus_playing_idx < 0)
+    {
+      if (mus_playing)
+        S_StopMusic();
+    }
+    else if (in->mus_playing_idx == NUMMUSIC)
+    {
+      if (in->mus_playing_lumpnum >= 0 && in->mus_playing_lumpnum < numlumps &&
+          (!mus_playing || mus_playing->lumpnum != in->mus_playing_lumpnum))
+      {
+        char lname[9];
+        memcpy(lname, lumpinfo[in->mus_playing_lumpnum].name, 8);
+        lname[8] = '\0';
+        S_ChangeMusicByName(lname, in->mus_playing_looping);
+      }
+    }
+    else if (in->mus_playing_idx > mus_None && in->mus_playing_idx < num_music)
+    {
+      if (mus_playing != &S_music[in->mus_playing_idx])
+        S_ChangeMusic(in->mus_playing_idx, in->mus_playing_looping);
+    }
+
+    mus_playing_looping = in->mus_playing_looping;
+    if (mus_playing)
+    {
+      if (in->mus_paused && !mus_paused)
+        S_PauseSound();
+      else if (!in->mus_paused && mus_paused)
+        S_ResumeSound();
+    }
+    mus_paused = in->mus_paused ? TRUE : FALSE;
+  }
+
+  if (!nosfxparm && channels)
+  {
+    S_Stop();
+    n = (numChannels < in->num_channels) ? numChannels : in->num_channels;
+    if (n > S_SOUND_MAX_CHANNELS)
+      n = S_SOUND_MAX_CHANNELS;
+    for (i = 0; i < n; i++)
+    {
+      int id = in->channels[i].sfx_id;
+      if (id > 0 && id < num_sfx)
+      {
+        channels[i].sfxinfo   = &S_sfx[id];
+        channels[i].origin    = S_DecodeOrigin(in->channels[i].origin_kind,
+                                               in->channels[i].origin_index);
+        channels[i].handle    = in->channels[i].handle;
+        channels[i].is_pickup = in->channels[i].is_pickup;
+        channels[i].priority  = in->channels[i].priority;
+        channels[i].volscale  = in->channels[i].volscale;
+        if (S_sfx[id].usefulness++ < 0)
+          S_sfx[id].usefulness = 1;
+      }
+    }
+  }
+}

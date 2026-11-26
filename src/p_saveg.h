@@ -73,4 +73,7 @@ void P_SetSaveBufferEnd(const uint8_t *end);
 void CheckSaveGame(size_t,const char*, int);              /* killough */
 #define CheckSaveGame(a) (CheckSaveGame)(a, __FILE__, __LINE__)
 
+size_t P_SerializeMobjExtras(void *dest, size_t cap);
+int    P_UnserializeMobjExtras(const void *src, size_t size);
+
 #endif

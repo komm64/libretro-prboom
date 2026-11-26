@@ -209,12 +209,17 @@ extern "C" void DBOPL_InitTables( void );
 extern "C" void Chip__Chip(Chip *self);
 extern "C" void Chip__WriteReg(Chip *self, Bit32u reg, Bit8u val );
 extern "C" void Chip__GenerateBlock2(Chip *self, Bitu total, Bit32s* output );
+extern "C" size_t Chip__Serialize(const Chip *self, void *dest, size_t cap);
+extern "C" int Chip__Unserialize(Chip *self, const void *src, size_t size);
 #else
+#include <stddef.h>
 void Chip__Setup(Chip *self, Bit32u rate );
 void DBOPL_InitTables( void );
 void Chip__Chip(Chip *self);
 void Chip__WriteReg(Chip *self, Bit32u reg, Bit8u val );
 void Chip__GenerateBlock2(Chip *self, Bitu total, Bit32s* output );
+size_t Chip__Serialize(const Chip *self, void *dest, size_t cap);
+int Chip__Unserialize(Chip *self, const void *src, size_t size);
 #endif
 
 #endif

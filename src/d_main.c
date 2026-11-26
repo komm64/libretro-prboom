@@ -2134,3 +2134,39 @@ void GetFirstMap(int *ep, int *map)
       newlevel ? "new " : "", name);  // Ty 10/04/98 - new level test
   }
 }
+
+static char saved_pagename_buf[16];
+
+void D_SaveExtraState(d_main_state_t *out)
+{
+  memset(out, 0, sizeof(*out));
+  out->wipegamestate = (int32_t)wipegamestate;
+  out->oldgamestate  = (int32_t)oldgamestate;
+  out->in_d_wipe     = in_d_wipe ? 1 : 0;
+  out->advancedemo   = advancedemo ? 1 : 0;
+  out->demosequence  = (int32_t)demosequence;
+  out->pagetic       = (int32_t)pagetic;
+  if (pagename && pagename[0])
+    strncpy(out->pagename, pagename, sizeof(out->pagename) - 1);
+}
+
+void D_LoadExtraState(const d_main_state_t *in)
+{
+  wipegamestate = (gamestate_t)in->wipegamestate;
+  oldgamestate  = (gamestate_t)in->oldgamestate;
+  in_d_wipe     = in->in_d_wipe ? TRUE : FALSE;
+  advancedemo   = in->advancedemo ? TRUE : FALSE;
+  demosequence  = (int)in->demosequence;
+  pagetic       = (int)in->pagetic;
+  if (in->pagename[0])
+  {
+    memcpy(saved_pagename_buf, in->pagename, sizeof(saved_pagename_buf));
+    saved_pagename_buf[sizeof(saved_pagename_buf) - 1] = '\0';
+    pagename = saved_pagename_buf;
+  }
+  else
+    pagename = NULL;
+  /* Invalidate display caches so restored frames never read stale pixels. */
+  D_InvalidateFrozenView();
+  page_cache_name = NULL;
+}

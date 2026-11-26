@@ -1965,3 +1965,74 @@ void ST_Init(void)
 {
   ST_loadData();
 }
+
+void ST_SaveState(st_save_state_t *out)
+{
+  int i;
+
+  memset(out, 0, sizeof(*out));
+  out->st_firsttime           = st_firsttime ? 1 : 0;
+  out->st_clock               = (uint32_t)st_clock;
+  out->st_msgcounter          = st_msgcounter;
+  out->st_chatstate           = (int32_t)st_chatstate;
+  out->st_gamestate           = (int32_t)st_gamestate;
+  out->st_statusbaron         = st_statusbaron ? 1 : 0;
+  out->st_chat                = st_chat ? 1 : 0;
+  out->st_oldchat             = st_oldchat ? 1 : 0;
+  out->st_cursoron            = st_cursoron ? 1 : 0;
+  out->st_notdeathmatch       = st_notdeathmatch ? 1 : 0;
+  out->st_armson              = st_armson ? 1 : 0;
+  out->st_fragson             = st_fragson ? 1 : 0;
+  out->st_fragscount          = st_fragscount;
+  out->st_oldhealth           = st_oldhealth;
+  out->st_oldarmour           = st_oldarmour;
+  for (i = 0; i < NUMWEAPONS; i++)
+    out->oldweaponsowned[i]   = oldweaponsowned[i] ? 1 : 0;
+  out->st_facecount           = st_facecount;
+  out->st_faceindex           = st_faceindex;
+  for (i = 0; i < 3; i++)
+    out->keyboxes[i]          = keyboxes[i];
+  out->st_randomnumber        = st_randomnumber;
+  out->st_face_lastattackdown = st_face_lastattackdown;
+  out->st_face_priority       = st_face_priority;
+  out->HealthMarker           = HealthMarker;
+  out->ChainWiggle            = ChainWiggle;
+  out->st_palette             = st_palette;
+  out->st_stopped             = st_stopped ? 1 : 0;
+}
+
+void ST_LoadState(const st_save_state_t *in)
+{
+  int i;
+
+  plyr                   = &players[displayplayer];
+  st_firsttime           = in->st_firsttime ? TRUE : FALSE;
+  st_clock               = (unsigned int)in->st_clock;
+  st_msgcounter          = in->st_msgcounter;
+  st_chatstate           = (st_chatstateenum_t)in->st_chatstate;
+  st_gamestate           = (st_stateenum_t)in->st_gamestate;
+  st_statusbaron         = in->st_statusbaron ? TRUE : FALSE;
+  st_chat                = in->st_chat ? TRUE : FALSE;
+  st_oldchat             = in->st_oldchat ? TRUE : FALSE;
+  st_cursoron            = in->st_cursoron ? TRUE : FALSE;
+  st_notdeathmatch       = in->st_notdeathmatch ? TRUE : FALSE;
+  st_armson              = in->st_armson ? TRUE : FALSE;
+  st_fragson             = in->st_fragson ? TRUE : FALSE;
+  st_fragscount          = in->st_fragscount;
+  st_oldhealth           = in->st_oldhealth;
+  st_oldarmour           = in->st_oldarmour;
+  for (i = 0; i < NUMWEAPONS; i++)
+    oldweaponsowned[i]   = in->oldweaponsowned[i] ? TRUE : FALSE;
+  st_facecount           = in->st_facecount;
+  st_faceindex           = in->st_faceindex;
+  for (i = 0; i < 3; i++)
+    keyboxes[i]          = in->keyboxes[i];
+  st_randomnumber        = in->st_randomnumber;
+  st_face_lastattackdown = in->st_face_lastattackdown;
+  st_face_priority       = in->st_face_priority;
+  HealthMarker           = in->HealthMarker;
+  ChainWiggle            = in->ChainWiggle;
+  st_palette             = in->st_palette;
+  st_stopped             = in->st_stopped ? TRUE : FALSE;
+  ST_InvalidateBackground();
+}

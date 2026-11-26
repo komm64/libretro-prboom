@@ -245,4 +245,9 @@ void R_TintLUT(uint16_t *dst, const uint16_t *src, int ar, int ag, int ab);
 void R_ResetComposedPalette(void);
 void R_ResetComposedPaletteTC(void);
 
+int  R_GetFuzzPos(void);
+void R_SetFuzzPos(int pos);
+int  R_GetFuzzPosTC(void);
+void R_SetFuzzPosTC(int pos);
+
 #endif

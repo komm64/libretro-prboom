@@ -1590,5 +1590,280 @@ void DBOPL_InitTables( void )
   }
 }
 
+/* Pointer-free exact serialization for save states. */
+typedef struct {
+  Bit16u wave_off;
+  Bit16u pad0;
+  Bit32u waveMask;
+  Bit32u waveStart;
+  Bit32u waveIndex;
+  Bit32u waveAdd;
+  Bit32u waveCurrent;
+  Bit32u chanData;
+  Bit32u freqMul;
+  Bit32u vibrato;
+  Bit32s sustainLevel;
+  Bit32s totalLevel;
+  Bit32u currentLevel;
+  Bit32s volume;
+  Bit32u attackAdd;
+  Bit32u decayAdd;
+  Bit32u releaseAdd;
+  Bit32u rateIndex;
+  Bit8u  rateZero;
+  Bit8u  keyOn;
+  Bit8u  reg20, reg40, reg60, reg80, regE0;
+  Bit8u  state;
+  Bit8u  tremoloMask;
+  Bit8u  vibStrength;
+  Bit8u  ksr;
+  Bit8u  pad1;
+} dbopl_op_wire_t;
+
+typedef struct {
+  dbopl_op_wire_t op[2];
+  Bit32u chanData;
+  Bit32s old[2];
+  Bit8u  synth_id;
+  Bit8u  feedback;
+  Bit8u  regB0;
+  Bit8u  regC0;
+  Bit8u  fourMask;
+  Bit8s  maskLeft;
+  Bit8s  maskRight;
+  Bit8u  pad0;
+} dbopl_chan_wire_t;
+
+typedef struct {
+  Bit32u lfoCounter;
+  Bit32u lfoAdd;
+  Bit32u noiseCounter;
+  Bit32u noiseAdd;
+  Bit32u noiseValue;
+  Bit32u freqMul[16];
+  Bit32u linearRates[76];
+  Bit32u attackRates[76];
+  dbopl_chan_wire_t chan[18];
+  Bit8u  reg104;
+  Bit8u  reg08;
+  Bit8u  reg04;
+  Bit8u  regBD;
+  Bit8u  vibratoIndex;
+  Bit8u  tremoloIndex;
+  Bit8s  vibratoSign;
+  Bit8u  vibratoShift;
+  Bit8u  tremoloValue;
+  Bit8u  vibratoStrength;
+  Bit8u  tremoloStrength;
+  Bit8u  waveFormMask;
+  Bit8s  opl3Active;
+  Bit8u  pad[3];
+} dbopl_chip_wire_t;
+
+static SynthHandler dbopl_synth_table(Bit8u id)
+{
+  switch (id)
+  {
+    case 0: return Channel__BlockTemplate_sm2AM;
+    case 1: return Channel__BlockTemplate_sm2FM;
+    case 2: return Channel__BlockTemplate_sm3AM;
+    case 3: return Channel__BlockTemplate_sm3FM;
+    case 4: return Channel__BlockTemplate_sm3FMFM;
+    case 5: return Channel__BlockTemplate_sm3AMFM;
+    case 6: return Channel__BlockTemplate_sm3FMAM;
+    case 7: return Channel__BlockTemplate_sm3AMAM;
+    case 8: return Channel__BlockTemplate_sm2Percussion;
+    case 9: return Channel__BlockTemplate_sm3Percussion;
+    default: return Channel__BlockTemplate_sm2FM;
+  }
+}
+
+static Bit8u dbopl_synth_id(SynthHandler fn)
+{
+  Bit8u i;
+  for (i = 0; i < 10; i++)
+    if (dbopl_synth_table(i) == fn)
+      return i;
+  return 1;
+}
+
+size_t Chip__Serialize(const Chip *self, void *dest, size_t cap)
+{
+  dbopl_chip_wire_t w;
+  int c, o;
+
+  if (!dest)
+    return sizeof(w);
+  if (cap < sizeof(w))
+    return 0;
+
+  memset(&w, 0, sizeof(w));
+  w.lfoCounter      = self->lfoCounter;
+  w.lfoAdd          = self->lfoAdd;
+  w.noiseCounter    = self->noiseCounter;
+  w.noiseAdd        = self->noiseAdd;
+  w.noiseValue      = self->noiseValue;
+  memcpy(w.freqMul,     self->freqMul,     sizeof(w.freqMul));
+  memcpy(w.linearRates, self->linearRates, sizeof(w.linearRates));
+  memcpy(w.attackRates, self->attackRates, sizeof(w.attackRates));
+  w.reg104          = self->reg104;
+  w.reg08           = self->reg08;
+  w.reg04           = self->reg04;
+  w.regBD           = self->regBD;
+  w.vibratoIndex    = self->vibratoIndex;
+  w.tremoloIndex    = self->tremoloIndex;
+  w.vibratoSign     = self->vibratoSign;
+  w.vibratoShift    = self->vibratoShift;
+  w.tremoloValue    = self->tremoloValue;
+  w.vibratoStrength = self->vibratoStrength;
+  w.tremoloStrength = self->tremoloStrength;
+  w.waveFormMask    = self->waveFormMask;
+  w.opl3Active      = self->opl3Active;
+
+  for (c = 0; c < 18; c++)
+  {
+    const Channel *sc = &self->chan[c];
+    dbopl_chan_wire_t *dc = &w.chan[c];
+    dc->chanData  = sc->chanData;
+    dc->old[0]    = sc->old[0];
+    dc->old[1]    = sc->old[1];
+    dc->synth_id  = dbopl_synth_id(sc->synthHandler);
+    dc->feedback  = sc->feedback;
+    dc->regB0     = sc->regB0;
+    dc->regC0     = sc->regC0;
+    dc->fourMask  = sc->fourMask;
+    dc->maskLeft  = sc->maskLeft;
+    dc->maskRight = sc->maskRight;
+
+    for (o = 0; o < 2; o++)
+    {
+      const Operator *so = &sc->op[o];
+      dbopl_op_wire_t *dop = &dc->op[o];
+#if (DBOPL_WAVE != WAVE_HANDLER)
+      dop->wave_off = so->waveBase ? (Bit16u)(so->waveBase - WaveTable) : 0;
+      dop->waveMask  = so->waveMask;
+      dop->waveStart = so->waveStart;
+#endif
+      dop->waveIndex    = so->waveIndex;
+      dop->waveAdd      = so->waveAdd;
+      dop->waveCurrent  = so->waveCurrent;
+      dop->chanData     = so->chanData;
+      dop->freqMul      = so->freqMul;
+      dop->vibrato      = so->vibrato;
+      dop->sustainLevel = so->sustainLevel;
+      dop->totalLevel   = so->totalLevel;
+      dop->currentLevel = so->currentLevel;
+      dop->volume       = so->volume;
+      dop->attackAdd    = so->attackAdd;
+      dop->decayAdd     = so->decayAdd;
+      dop->releaseAdd   = so->releaseAdd;
+      dop->rateIndex    = so->rateIndex;
+      dop->rateZero     = so->rateZero;
+      dop->keyOn        = so->keyOn;
+      dop->reg20        = so->reg20;
+      dop->reg40        = so->reg40;
+      dop->reg60        = so->reg60;
+      dop->reg80        = so->reg80;
+      dop->regE0        = so->regE0;
+      dop->state        = so->state;
+      dop->tremoloMask  = so->tremoloMask;
+      dop->vibStrength  = so->vibStrength;
+      dop->ksr          = so->ksr;
+    }
+  }
+
+  memcpy(dest, &w, sizeof(w));
+  return sizeof(w);
+}
+
+int Chip__Unserialize(Chip *self, const void *src, size_t size)
+{
+  dbopl_chip_wire_t w;
+  int c, o;
+
+  if (size < sizeof(w))
+    return 0;
+
+  memcpy(&w, src, sizeof(w));
+  self->lfoCounter      = w.lfoCounter;
+  self->lfoAdd          = w.lfoAdd;
+  self->noiseCounter    = w.noiseCounter;
+  self->noiseAdd        = w.noiseAdd;
+  self->noiseValue      = w.noiseValue;
+  memcpy(self->freqMul,     w.freqMul,     sizeof(self->freqMul));
+  memcpy(self->linearRates, w.linearRates, sizeof(self->linearRates));
+  memcpy(self->attackRates, w.attackRates, sizeof(self->attackRates));
+  self->reg104          = w.reg104;
+  self->reg08           = w.reg08;
+  self->reg04           = w.reg04;
+  self->regBD           = w.regBD;
+  self->vibratoIndex    = w.vibratoIndex;
+  self->tremoloIndex    = w.tremoloIndex;
+  self->vibratoSign     = w.vibratoSign;
+  self->vibratoShift    = w.vibratoShift;
+  self->tremoloValue    = w.tremoloValue;
+  self->vibratoStrength = w.vibratoStrength;
+  self->tremoloStrength = w.tremoloStrength;
+  self->waveFormMask    = w.waveFormMask;
+  self->opl3Active      = w.opl3Active;
+
+  for (c = 0; c < 18; c++)
+  {
+    Channel *dc = &self->chan[c];
+    const dbopl_chan_wire_t *sc = &w.chan[c];
+    dc->chanData     = sc->chanData;
+    dc->old[0]       = sc->old[0];
+    dc->old[1]       = sc->old[1];
+    dc->synthHandler = dbopl_synth_table(sc->synth_id);
+    dc->feedback     = sc->feedback;
+    dc->regB0        = sc->regB0;
+    dc->regC0        = sc->regC0;
+    dc->fourMask     = sc->fourMask;
+    dc->maskLeft     = sc->maskLeft;
+    dc->maskRight    = sc->maskRight;
+
+    for (o = 0; o < 2; o++)
+    {
+      Operator *dop = &dc->op[o];
+      const dbopl_op_wire_t *so = &sc->op[o];
+      Bit8u st = (so->state <= ATTACK) ? so->state : OFF;
+#if (DBOPL_WAVE != WAVE_HANDLER)
+      Bit16u off = (so->wave_off < (Bit16u)(sizeof(WaveTable) / sizeof(WaveTable[0])))
+                   ? so->wave_off : 0;
+      dop->waveBase  = WaveTable + off;
+      dop->waveMask  = so->waveMask;
+      dop->waveStart = so->waveStart;
+#endif
+      dop->waveIndex    = so->waveIndex;
+      dop->waveAdd      = so->waveAdd;
+      dop->waveCurrent  = so->waveCurrent;
+      dop->chanData     = so->chanData;
+      dop->freqMul      = so->freqMul;
+      dop->vibrato      = so->vibrato;
+      dop->sustainLevel = so->sustainLevel;
+      dop->totalLevel   = so->totalLevel;
+      dop->currentLevel = so->currentLevel;
+      dop->volume       = so->volume;
+      dop->attackAdd    = so->attackAdd;
+      dop->decayAdd     = so->decayAdd;
+      dop->releaseAdd   = so->releaseAdd;
+      dop->rateIndex    = so->rateIndex;
+      dop->rateZero     = so->rateZero;
+      dop->keyOn        = so->keyOn;
+      dop->reg20        = so->reg20;
+      dop->reg40        = so->reg40;
+      dop->reg60        = so->reg60;
+      dop->reg80        = so->reg80;
+      dop->regE0        = so->regE0;
+      dop->state        = st;
+      dop->volHandler   = VolumeHandlerTable[st];
+      dop->tremoloMask  = so->tremoloMask;
+      dop->vibStrength  = so->vibStrength;
+      dop->ksr          = so->ksr;
+    }
+  }
+  return 1;
+}
+
 
 

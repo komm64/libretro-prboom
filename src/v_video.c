@@ -1583,6 +1583,11 @@ void V_SetPalette(int pal)
 		V_UpdateTrueColorPalette();
 }
 
+int V_GetPalette(void)
+{
+	return currentPaletteIndex;
+}
+
 //
 // V_FillRect
 //

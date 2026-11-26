@@ -71,6 +71,7 @@ void R_ResetViewInterpolation ();
 
 static dbool   NoInterpolateView;
 static dbool   didInterp;
+static mobj_t *oviewer;
 
 static interpolation_t *curipos;
 typedef fixed_t fixed2_t[2];
@@ -81,7 +82,6 @@ static fixed2_t *bakipos;
 void R_InterpolateView (player_t *player)
 {
 
-  static mobj_t *oviewer;
   fixed_t frac;
 
   dbool   NoInterpolate = paused || (menuactive && !demoplayback);
@@ -637,4 +637,146 @@ void R_StopInterpolationIfNeeded(thinker_t *th)
       }
     }
   }
+}
+
+typedef struct {
+  int32_t  no_interp_view;
+  int32_t  did_interp;
+  uint32_t count;
+} r_interp_hdr_t;
+
+typedef struct {
+  int32_t type;
+  int32_t index;
+  fixed_t old0;
+  fixed_t old1;
+  fixed_t bak0;
+  fixed_t bak1;
+} r_interp_rec_t;
+
+static int32_t R_InterpEncodeAddr(interpolation_type_e type, void *addr)
+{
+  if (!addr)
+    return -1;
+  switch (type)
+  {
+    case INTERP_SectorFloor:
+    case INTERP_SectorCeiling:
+    case INTERP_FloorPanning:
+    case INTERP_CeilingPanning:
+    case INTERP_SectorLight:
+      return sectors ? (int32_t)((sector_t *)addr - sectors) : -1;
+    case INTERP_Vertex:
+      return vertexes ? (int32_t)((vertex_t *)addr - vertexes) : -1;
+    case INTERP_WallPanning:
+      return sides ? (int32_t)((side_t *)addr - sides) : -1;
+  }
+  return -1;
+}
+
+static void *R_InterpDecodeAddr(interpolation_type_e type, int32_t idx)
+{
+  if (idx < 0)
+    return NULL;
+  switch (type)
+  {
+    case INTERP_SectorFloor:
+    case INTERP_SectorCeiling:
+    case INTERP_FloorPanning:
+    case INTERP_CeilingPanning:
+    case INTERP_SectorLight:
+      return (sectors && idx < numsectors) ? (void *)(sectors + idx) : NULL;
+    case INTERP_Vertex:
+      return (vertexes && idx < numvertexes) ? (void *)(vertexes + idx) : NULL;
+    case INTERP_WallPanning:
+      return (sides && idx < numsides) ? (void *)(sides + idx) : NULL;
+  }
+  return NULL;
+}
+
+size_t R_SerializeInterpolations(void *dest, size_t cap)
+{
+  r_interp_hdr_t hdr;
+  uint8_t *p;
+  int i;
+  size_t need = sizeof(hdr) + (size_t)numinterpolations * sizeof(r_interp_rec_t);
+
+  if (!dest)
+    return need;
+  if (cap < need)
+    return 0;
+
+  memset(&hdr, 0, sizeof(hdr));
+  hdr.no_interp_view = NoInterpolateView ? 1 : 0;
+  hdr.did_interp     = didInterp ? 1 : 0;
+  hdr.count          = (uint32_t)numinterpolations;
+
+  p = (uint8_t *)dest;
+  memcpy(p, &hdr, sizeof(hdr));
+  p += sizeof(hdr);
+
+  for (i = 0; i < numinterpolations; i++)
+  {
+    r_interp_rec_t rec;
+    memset(&rec, 0, sizeof(rec));
+    rec.type  = (int32_t)curipos[i].type;
+    rec.index = R_InterpEncodeAddr(curipos[i].type, curipos[i].address);
+    rec.old0  = oldipos[i][0];
+    rec.old1  = oldipos[i][1];
+    rec.bak0  = bakipos[i][0];
+    rec.bak1  = bakipos[i][1];
+    memcpy(p, &rec, sizeof(rec));
+    p += sizeof(rec);
+  }
+  return need;
+}
+
+int R_UnserializeInterpolations(const void *src, size_t size)
+{
+  r_interp_hdr_t hdr;
+  const uint8_t *p;
+  uint32_t i;
+  int dst = 0;
+
+  if (size < sizeof(hdr))
+    return 0;
+  memcpy(&hdr, src, sizeof(hdr));
+  if (size < sizeof(hdr) + (size_t)hdr.count * sizeof(r_interp_rec_t))
+    return 0;
+
+  NoInterpolateView = hdr.no_interp_view ? true : false;
+  didInterp         = hdr.did_interp ? true : false;
+  oviewer           = zacs_view_camera ? zacs_view_camera : players[displayplayer].mo;
+
+  if ((int)hdr.count > interpolations_max)
+  {
+    int newmax = interpolations_max ? interpolations_max : 256;
+    while (newmax < (int)hdr.count)
+      newmax *= 2;
+    oldipos = (fixed2_t *)realloc(oldipos, sizeof(*oldipos) * (size_t)newmax);
+    bakipos = (fixed2_t *)realloc(bakipos, sizeof(*bakipos) * (size_t)newmax);
+    curipos = (interpolation_t *)realloc(curipos, sizeof(*curipos) * (size_t)newmax);
+    interpolations_max = newmax;
+  }
+
+  p = (const uint8_t *)src + sizeof(hdr);
+  for (i = 0; i < hdr.count; i++)
+  {
+    r_interp_rec_t rec;
+    void *addr;
+    memcpy(&rec, p, sizeof(rec));
+    p += sizeof(rec);
+    addr = R_InterpDecodeAddr((interpolation_type_e)rec.type, rec.index);
+    if (!addr)
+      continue;
+    curipos[dst].type    = (interpolation_type_e)rec.type;
+    curipos[dst].address = addr;
+    oldipos[dst][0]      = rec.old0;
+    oldipos[dst][1]      = rec.old1;
+    bakipos[dst][0]      = rec.bak0;
+    bakipos[dst][1]      = rec.bak1;
+    dst++;
+  }
+  numinterpolations = dst;
+  return 1;
 }

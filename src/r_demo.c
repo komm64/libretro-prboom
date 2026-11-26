@@ -86,3 +86,24 @@ void R_ResetAfterTeleport(player_t *player)
   R_ResetViewInterpolation();
   R_SmoothPlaying_Reset(player);
 }
+
+void R_SmoothPlaying_Save(r_smooth_state_t *out)
+{
+  int i;
+  memset(out, 0, sizeof(*out));
+  for (i = 0; i < SMOOTH_PLAYING_MAXFACTOR; i++)
+    out->turns[i] = (int32_t)smooth_playing_turns[i];
+  out->sum   = smooth_playing_sum;
+  out->index = (int32_t)smooth_playing_index;
+  out->angle = (uint32_t)smooth_playing_angle;
+}
+
+void R_SmoothPlaying_Load(const r_smooth_state_t *in)
+{
+  int i;
+  for (i = 0; i < SMOOTH_PLAYING_MAXFACTOR; i++)
+    smooth_playing_turns[i] = (int)in->turns[i];
+  smooth_playing_sum   = in->sum;
+  smooth_playing_index = (int)in->index;
+  smooth_playing_angle = (angle_t)in->angle;
+}

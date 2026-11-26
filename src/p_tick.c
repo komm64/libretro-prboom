@@ -331,3 +331,13 @@ void P_Ticker (void)
   P_MapEnd();
   leveltime++;                       // for par times
 }
+
+dbool P_GetNewThinkerPresent(void)
+{
+  return newthinkerpresent;
+}
+
+void P_SetNewThinkerPresent(dbool v)
+{
+  newthinkerpresent = v ? TRUE : FALSE;
+}

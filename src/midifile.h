@@ -185,6 +185,7 @@ void MIDI_RestartIterator(midi_track_iter_t *iter);
 // snapshots: pair with MIDI_RestartIterator + MIDI_GetNextEvent to
 // re-walk an iterator up to a saved position.
 unsigned int MIDI_IteratorPosition(const midi_track_iter_t *iter);
+void MIDI_SetIteratorPosition(midi_track_iter_t *iter, unsigned int pos);
 
 // NSM: an alternate iterator tool.
 midi_event_t **MIDI_GenerateFlatList (midi_file_t *file);

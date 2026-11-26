@@ -48,9 +48,11 @@
 #include "../src/s_sound.h"
 #include "../src/v_video.h"
 #include "../src/st_stuff.h"
+#include "../src/hu_stuff.h"
 #include "../src/w_wad.h"
 #include "../src/r_draw.h"
 #include "../src/r_main.h"
+#include "../src/r_demo.h"
 #include "../src/doomdef.h"
 #include "../src/r_filter.h"
 #include "../src/r_fps.h"
@@ -60,6 +62,8 @@
 #include "../src/g_game.h"
 #include "../src/wi_stuff.h"
 #include "../src/p_tick.h"
+#include "../src/p_saveg.h"
+#include "../src/d_net.h"
 #include "../src/z_zone.h"
 
 /* Don't include file_stream_transforms.h but instead
@@ -243,6 +247,12 @@ static int analog_deadzone = (int)(0.15f * ANALOG_RANGE);
 
 // (number of gamepad buttons) + 1
 #define MAX_BUTTON_BINDS 17
+
+static bool old_input[MAX_BUTTON_BINDS];
+static bool old_input_kb[117];
+static bool old_input_mw[2];
+static bool old_input_analog_l[4];
+static int  analog_l_modulation_state[4];
 
 typedef struct {
 	int* gamekey;
@@ -2953,6 +2963,12 @@ failed:
    }
    wipe_src_valid = 0;
    wipe_src_hold  = 0;
+
+   memset(old_input, 0, sizeof(old_input));
+   memset(old_input_kb, 0, sizeof(old_input_kb));
+   memset(old_input_mw, 0, sizeof(old_input_mw));
+   memset(old_input_analog_l, 0, sizeof(old_input_analog_l));
+   memset(analog_l_modulation_state, 0, sizeof(analog_l_modulation_state));
    /* Roll back any partial init D_DoomMainSetup did before
     * failing.  Critically: if IdentifyVersion ran (D_AddFile
     * appended an entry to wadfiles[]) but a later step failed,
@@ -3019,6 +3035,12 @@ void retro_unload_game(void)
    wipe_src_valid = 0;
    wipe_src_hold  = 0;
 
+   memset(old_input, 0, sizeof(old_input));
+   memset(old_input_kb, 0, sizeof(old_input_kb));
+   memset(old_input_mw, 0, sizeof(old_input_mw));
+   memset(old_input_analog_l, 0, sizeof(old_input_analog_l));
+   memset(analog_l_modulation_state, 0, sizeof(analog_l_modulation_state));
+
    /* Release the strdup'd argv slots from retro_load_game.
     * Without this, every content load leaks ~8-12 strdups
     * (prboom, -iwad/-file, the path, optionally -deh/-baseconfig
@@ -3043,7 +3065,6 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info *info, 
 }
 
 extern short itemOn;
-extern short skullAnimCounter;
 extern short whichSkull;
 extern int set_menu_itemon;
 extern enum menuactive_e menuactive;
@@ -3101,19 +3122,21 @@ static menu_t *menus[] = {
 
 #define NUMKEYS 512
 extern dbool   gamekeydown[NUMKEYS];
-static bool old_input[MAX_BUTTON_BINDS];
+extern ticcmd_t netcmds[MAXPLAYERS][BACKUPTICS];
+extern int     validcount;
+extern int     messageToPrint;
+extern dbool   messageNeedsInput;
+extern int     messageLastMenuActive;
 
-/* Fixed-size region for music backend state.  Sized to cover the
- * worst case the current OPL backend can produce (~16 byte header +
- * 4 bytes per MIDI track, capped at 256 tracks); the few hundred
- * extra bytes are negligible even for runahead, which saves state
- * every frame and so is sensitive to size.  music_state_size records
- * how many bytes are actually valid -- 0 means "no music state". */
-#define MUSIC_STATE_RESERVED 512
+#define PRBOOM_STATE_MAGIC   0x50524253u /* "PRBS" */
+#define PRBOOM_STATE_VERSION 2u
 
 struct extra_serialize {
   uint32_t extra_size;
+  uint32_t state_magic;
+  uint32_t state_version;
   uint32_t gametic;
+  uint32_t maketic;
   fixed_t  gameticfrac;
   uint32_t gameaction;
   uint32_t turnheld;
@@ -3125,23 +3148,73 @@ struct extra_serialize {
   short itemOn;
   short whichSkull;
   short currentMenu;
+  short pad_menu;
+  int32_t  messageToPrint;
+  int32_t  messageNeedsInput;
+  int32_t  messageLastMenuActive;
   uint8_t  autorun;
   uint8_t  gameless;
   uint8_t  menuactive;
+  uint8_t  newthinkerpresent;
   fixed_t  prevx;
   fixed_t  prevy;
   fixed_t  prevz;
   angle_t  prevangle;
   angle_t  prevpitch;
-  uint8_t  old_input[MAX_BUTTON_BINDS];
-  uint8_t  gamekeydown[NUMKEYS];
-  uint32_t music_state_size;
-  uint8_t  music_state[MUSIC_STATE_RESERVED];
+  int32_t  validcount;
+  int32_t  fuzzpos;
+  int32_t  fuzzpos_tc;
+  int32_t  current_palette;
+  uint16_t rumble_damage_strength;
+  int16_t  rumble_damage_counter;
+  uint16_t rumble_touch_strength;
+  int16_t  rumble_touch_counter;
+  int32_t  wipe_src_hold;
+  int32_t  wipe_src_valid;
   /* How far the demo has been read, when one is playing.  Without it a
    * load restores the world and leaves the read head alone, so playback
    * resumes from the wrong place. */
   uint32_t demo_offset;
+  uint8_t  old_input[MAX_BUTTON_BINDS];
+  uint8_t  old_input_kb[117];
+  uint8_t  old_input_mw[2];
+  uint8_t  old_input_analog_l[4];
+  int32_t  analog_l_modulation_state[4];
+  uint8_t  gamekeydown[NUMKEYS];
+  ticcmd_t netcmds[MAXPLAYERS][BACKUPTICS];
+  g_extra_state_t  g_extra;
+  d_main_state_t   d_main;
+  st_save_state_t  st_state;
+  hu_save_state_t  hu_state;
+  r_smooth_state_t smooth_state;
+  s_sound_state_t  s_sound;
+  i_sound_state_t  i_sound;
+  /* Variable-size trailing sections (byte offsets from start of buffer). */
+  uint32_t music_offset;
+  uint32_t music_size;
+  uint32_t mobj_extra_offset;
+  uint32_t mobj_extra_size;
+  uint32_t interp_offset;
+  uint32_t interp_size;
+  uint32_t savegame_offset;
+  uint32_t savegame_size;
 };
+
+static size_t align4_size(size_t v)
+{
+  return (v + 3u) & ~(size_t)3u;
+}
+
+static bool state_span_valid(size_t total, uint32_t off, uint32_t len, size_t min_off)
+{
+  if ((size_t)off < min_off)
+    return false;
+  if ((size_t)off > total)
+    return false;
+  if ((size_t)len > total - (size_t)off)
+    return false;
+  return true;
+}
 
 size_t retro_serialize_size(void)
 {
@@ -3150,6 +3223,12 @@ size_t retro_serialize_size(void)
    * save now also embeds the hub map archives -- a retail map at skill 4
    * needs ~390KB on its own and a fully explored hub several times that. */
   size_t need = 0x30000;
+  size_t music_budget = I_MusicSerializeMaxSize();
+  size_t extra_budget = 0;
+
+  if (music_budget < 0x8000)
+    music_budget = 0x8000;
+  music_budget = align4_size(music_budget);
 
   /* The old fixed 192KB Doom/Heretic budget is too small for large
    * megawad maps (nova4.wad MAP16 carries ~700 thinkers and its save
@@ -3176,123 +3255,290 @@ size_t retro_serialize_size(void)
       if (est > need)
         need = est;
     }
+    extra_budget += align4_size(nthinkers * 16 + 0x4000);
+  }
+  else
+  {
+    extra_budget += 0x4000;
   }
 
-  return sizeof(struct extra_serialize) + (hexen ? 0x400000 : need);
+  {
+    size_t interp_need = R_SerializeInterpolations(NULL, 0) + 0x1000;
+    size_t interp_bucket = (interp_need + 0x3FFFu) & ~(size_t)0x3FFFu;
+    if (interp_bucket < 0x4000)
+      interp_bucket = 0x4000;
+    extra_budget += interp_bucket;
+  }
+
+  return align4_size(sizeof(struct extra_serialize))
+       + music_budget + extra_budget
+       + (hexen ? 0x400000 : need);
 }
 
 bool retro_serialize(void *data_, size_t size)
 {
   unsigned i;
-  struct extra_serialize *extra = data_;
+  uint8_t *base;
+  size_t cursor;
+  struct extra_serialize *extra;
 
+  if (!data_ || size < sizeof(*extra))
+    return false;
+
+  /* Zero the entire destination buffer first so struct padding, alignment
+   * gaps and unused trailing bytes are deterministic byte-for-byte. */
+  memset(data_, 0, size);
+
+  base = (uint8_t *)data_;
+  extra = (struct extra_serialize *)data_;
+  cursor = align4_size(sizeof(*extra));
+
+  /* 1. Music backend state (OPL2 chip + resampler + queue + MIDI tracks). */
+  if (cursor < size)
+  {
+    size_t n = I_MusicSerialize(base + cursor, size - cursor);
+    if (n > 0)
+    {
+      extra->music_offset = (uint32_t)cursor;
+      extra->music_size   = (uint32_t)n;
+      cursor = align4_size(cursor + n);
+    }
+  }
+
+  /* 2. Level-specific sections and PrBoom savegame body. */
   if (gamestate == GS_LEVEL)
   {
-     int ret = G_DoSaveGameToBuffer((char *) data_ + sizeof(*extra),
-           size - sizeof(*extra));
-     if (!ret)
-        return false;
+    size_t n;
+    int ret;
 
-     if (viewplayer && viewplayer->mo)
-     {
-        extra->prevx = viewplayer->mo->PrevX;
-        extra->prevy = viewplayer->mo->PrevY;
-        extra->prevz = viewplayer->prev_viewz;
-        extra->prevangle = viewplayer->prev_viewangle;
-        extra->prevpitch = viewplayer->prev_viewpitch;
-     }
+    if (cursor >= size)
+      return false;
+
+    n = P_SerializeMobjExtras(base + cursor, size - cursor);
+    if (n == 0)
+      return false;
+    extra->mobj_extra_offset = (uint32_t)cursor;
+    extra->mobj_extra_size   = (uint32_t)n;
+    cursor = align4_size(cursor + n);
+
+    if (cursor >= size)
+      return false;
+
+    n = R_SerializeInterpolations(base + cursor, size - cursor);
+    if (n == 0)
+      return false;
+    extra->interp_offset = (uint32_t)cursor;
+    extra->interp_size   = (uint32_t)n;
+    cursor = align4_size(cursor + n);
+
+    if (cursor >= size)
+      return false;
+
+    ret = G_DoSaveGameToBuffer((char *)(base + cursor), size - cursor);
+    if (!ret)
+      return false;
+    extra->savegame_offset = (uint32_t)cursor;
+    extra->savegame_size   = (uint32_t)(size - cursor);
+
+    if (viewplayer && viewplayer->mo)
+    {
+      extra->prevx     = viewplayer->mo->PrevX;
+      extra->prevy     = viewplayer->mo->PrevY;
+      extra->prevz     = viewplayer->prev_viewz;
+      extra->prevangle = viewplayer->prev_viewangle;
+      extra->prevpitch = viewplayer->prev_viewpitch;
+    }
   }
 
-  extra->gametic     = gametic;
-  extra->gameticfrac = tic_vars.frac;
-  extra->gameaction  = gameaction;
-  extra->turnheld    = turnheld;
-  extra->extra_size  = sizeof(*extra);
-  extra->autorun     = autorun;
-  extra->gamestate   = gamestate;
-  extra->FinaleStage = FinaleStage;
-  extra->FinaleCount = FinaleCount;
-  extra->itemOn      = itemOn;
-  extra->whichSkull  = whichSkull;
-  extra->currentMenu = 0;
-  extra->set_menu_itemon = set_menu_itemon;
-  extra->menuactive = menuactive;
-  for (i = 0; i < sizeof (menus) / sizeof(menus[0]); i++)
+  extra->extra_size            = (uint32_t)sizeof(*extra);
+  extra->state_magic           = PRBOOM_STATE_MAGIC;
+  extra->state_version         = PRBOOM_STATE_VERSION;
+  extra->gametic               = (uint32_t)gametic;
+  extra->maketic               = (uint32_t)maketic;
+  extra->gameticfrac           = tic_vars.frac;
+  extra->gameaction            = (uint32_t)gameaction;
+  extra->turnheld              = (uint32_t)turnheld;
+  extra->autorun               = (uint8_t)autorun;
+  extra->gamestate             = (uint32_t)gamestate;
+  extra->gameless              = (gamestate != GS_LEVEL) ? 1 : 0;
+  extra->FinaleStage           = (uint32_t)FinaleStage;
+  extra->FinaleCount           = (uint32_t)FinaleCount;
+  extra->itemOn                = itemOn;
+  extra->whichSkull            = whichSkull;
+  extra->currentMenu           = 0;
+  extra->set_menu_itemon       = (uint32_t)set_menu_itemon;
+  extra->menuactive            = (uint8_t)menuactive;
+  extra->messageToPrint        = (int32_t)messageToPrint;
+  extra->messageNeedsInput     = messageNeedsInput ? 1 : 0;
+  extra->messageLastMenuActive = (int32_t)messageLastMenuActive;
+  extra->newthinkerpresent     = P_GetNewThinkerPresent() ? 1 : 0;
+  extra->validcount            = (int32_t)validcount;
+  extra->fuzzpos               = (int32_t)R_GetFuzzPos();
+  extra->fuzzpos_tc            = (int32_t)R_GetFuzzPosTC();
+  extra->current_palette       = (int32_t)V_GetPalette();
+  extra->rumble_damage_strength = rumble_damage_strength;
+  extra->rumble_damage_counter  = rumble_damage_counter;
+  extra->rumble_touch_strength  = rumble_touch_strength;
+  extra->rumble_touch_counter   = rumble_touch_counter;
+  extra->wipe_src_hold         = (int32_t)wipe_src_hold;
+  extra->wipe_src_valid        = (int32_t)wipe_src_valid;
+  extra->demo_offset           = G_DemoReadOffset();
+
+  for (i = 0; i < sizeof(menus) / sizeof(menus[0]); i++)
     if (menus[i] == currentMenu)
-      extra->currentMenu = i;
+      extra->currentMenu = (short)i;
   for (i = 0; i < NUMKEYS; i++)
-    extra->gamekeydown[i] = gamekeydown[i];
+    extra->gamekeydown[i] = gamekeydown[i] ? 1 : 0;
   for (i = 0; i < MAX_BUTTON_BINDS; i++)
-	extra->old_input[i] = old_input[i];
-  WI_Save(&extra->wi_state);
-
-  /* Record music backend's playback position so a later load resumes
-   * the track from here instead of letting it continue past the load
-   * point.  Backends that don't implement this return 0; we record
-   * 0 and the load path becomes a no-op. */
+    extra->old_input[i] = old_input[i] ? 1 : 0;
+  for (i = 0; i < 117; i++)
+    extra->old_input_kb[i] = old_input_kb[i] ? 1 : 0;
+  for (i = 0; i < 2; i++)
+    extra->old_input_mw[i] = old_input_mw[i] ? 1 : 0;
+  for (i = 0; i < 4; i++)
   {
-    size_t n = I_MusicSerialize(extra->music_state, sizeof extra->music_state);
-    extra->music_state_size = (uint32_t)n;
+    extra->old_input_analog_l[i] = old_input_analog_l[i] ? 1 : 0;
+    extra->analog_l_modulation_state[i] = (int32_t)analog_l_modulation_state[i];
   }
-  extra->demo_offset = G_DemoReadOffset();
+  memcpy(extra->netcmds, netcmds, sizeof(extra->netcmds));
+
+  WI_Save(&extra->wi_state);
+  G_SaveExtraState(&extra->g_extra);
+  D_SaveExtraState(&extra->d_main);
+  ST_SaveState(&extra->st_state);
+  HU_SaveState(&extra->hu_state);
+  R_SmoothPlaying_Save(&extra->smooth_state);
+  S_SaveState(&extra->s_sound);
+  I_SoundSaveState(&extra->i_sound);
+
   return true;
 }
 
 bool retro_unserialize(const void *data_, size_t size)
 {
-  const struct extra_serialize *extra = data_;
-  int gameless = 0;
-  if (extra->extra_size == sizeof(*extra))
-    gameless = (extra->gamestate != GS_LEVEL);
+  const struct extra_serialize *extra;
+  const uint8_t *base;
+  unsigned i;
+  int gameless;
+
+  if (!data_ || size < sizeof(*extra))
+    return false;
+
+  extra = (const struct extra_serialize *)data_;
+  base  = (const uint8_t *)data_;
+
+  if (extra->extra_size != sizeof(*extra) ||
+      extra->state_magic != PRBOOM_STATE_MAGIC ||
+      extra->state_version != PRBOOM_STATE_VERSION)
+    return false;
+
+  if (extra->music_size > 0 &&
+      !state_span_valid(size, extra->music_offset, extra->music_size, sizeof(*extra)))
+    return false;
+
+  gameless = (extra->gamestate != GS_LEVEL);
   if (!gameless)
   {
-     int ret = G_DoLoadGameFromBuffer((char *) data_ + extra->extra_size,
-           size - extra->extra_size);
-     if (!ret)
-        return false;
+    int ret;
 
-     if (viewplayer && viewplayer->mo)
-     {
-        viewplayer->mo->PrevX = extra->prevx;
-        viewplayer->mo->PrevY = extra->prevy;
-        viewplayer->prev_viewz = extra->prevz;
-        viewplayer->prev_viewangle = extra->prevangle;
-        viewplayer->prev_viewpitch = extra->prevpitch;
-     }
+    if (extra->savegame_size == 0 ||
+        !state_span_valid(size, extra->savegame_offset, extra->savegame_size, sizeof(*extra)))
+      return false;
+    if (extra->mobj_extra_size == 0 ||
+        !state_span_valid(size, extra->mobj_extra_offset, extra->mobj_extra_size, sizeof(*extra)))
+      return false;
+    if (extra->interp_size == 0 ||
+        !state_span_valid(size, extra->interp_offset, extra->interp_size, sizeof(*extra)))
+      return false;
+
+    ret = G_DoLoadGameFromBuffer((char *)(base + extra->savegame_offset),
+          extra->savegame_size);
+    if (!ret)
+      return false;
+
+    if (!P_UnserializeMobjExtras(base + extra->mobj_extra_offset,
+                                 extra->mobj_extra_size))
+      return false;
+
+    if (viewplayer && viewplayer->mo)
+    {
+      viewplayer->mo->PrevX      = extra->prevx;
+      viewplayer->mo->PrevY      = extra->prevy;
+      viewplayer->prev_viewz     = extra->prevz;
+      viewplayer->prev_viewangle = extra->prevangle;
+      viewplayer->prev_viewpitch = extra->prevpitch;
+    }
+
+    if (!R_UnserializeInterpolations(base + extra->interp_offset,
+                                     extra->interp_size))
+      return false;
   }
 
-  if (extra->extra_size == sizeof(*extra))
+  gametic               = (int)extra->gametic;
+  maketic               = (int)extra->maketic;
+  tic_vars.frac         = extra->gameticfrac;
+  gameaction            = (gameaction_t)extra->gameaction;
+  turnheld              = (int)extra->turnheld;
+  autorun               = (int)extra->autorun;
+  gamestate             = (gamestate_t)extra->gamestate;
+  FinaleStage           = (int)extra->FinaleStage;
+  FinaleCount           = (int)extra->FinaleCount;
+  WI_Load(&extra->wi_state);
+  itemOn                = extra->itemOn;
+  whichSkull            = extra->whichSkull;
+  if (extra->currentMenu >= 0 &&
+      (size_t)extra->currentMenu < sizeof(menus) / sizeof(menus[0]))
+    currentMenu = menus[extra->currentMenu];
+  else
+    currentMenu = menus[0];
+  set_menu_itemon       = (int)extra->set_menu_itemon;
+  menuactive            = (enum menuactive_e)extra->menuactive;
+  messageToPrint        = (int)extra->messageToPrint;
+  messageNeedsInput     = extra->messageNeedsInput ? true : false;
+  messageLastMenuActive = (int)extra->messageLastMenuActive;
+
+  for (i = 0; i < NUMKEYS; i++)
+    gamekeydown[i] = extra->gamekeydown[i] ? true : false;
+  for (i = 0; i < MAX_BUTTON_BINDS; i++)
+    old_input[i] = extra->old_input[i] ? true : false;
+  for (i = 0; i < 117; i++)
+    old_input_kb[i] = extra->old_input_kb[i] ? true : false;
+  for (i = 0; i < 2; i++)
+    old_input_mw[i] = extra->old_input_mw[i] ? true : false;
+  for (i = 0; i < 4; i++)
   {
-     unsigned i;
-     gametic = maketic = extra->gametic;
-     gameaction = extra->gameaction;
-     turnheld = extra->turnheld;
-     autorun = extra->autorun;
-     gamestate = extra->gamestate;
-     FinaleStage = extra->FinaleStage;
-     FinaleCount = extra->FinaleCount;
-     WI_Load(&extra->wi_state);
-     itemOn = extra->itemOn;
-     whichSkull = extra->whichSkull;
-     currentMenu = menus[extra->currentMenu];
-     set_menu_itemon = extra->set_menu_itemon;
-     for (i = 0; i < NUMKEYS; i++)
-        gamekeydown[i] = extra->gamekeydown[i];
-     for (i = 0; i < MAX_BUTTON_BINDS; i++)
-        old_input[i] = extra->old_input[i];
-     menuactive = extra->menuactive;
-     tic_vars.frac = extra->gameticfrac;
-
-     /* Restore music backend's playback position.  Soft-fail: if the
-      * backend can't restore (different song loaded, version mismatch,
-      * or doesn't implement state restore), we just leave music
-      * playing as-is -- the pre-hook behaviour. */
-     if (extra->music_state_size > 0 &&
-         extra->music_state_size <= sizeof extra->music_state)
-        (void)I_MusicUnserialize(extra->music_state, extra->music_state_size);
-
-     G_SetDemoReadOffset(extra->demo_offset);
+    old_input_analog_l[i] = extra->old_input_analog_l[i] ? true : false;
+    analog_l_modulation_state[i] = (int)extra->analog_l_modulation_state[i];
   }
+  memcpy(netcmds, extra->netcmds, sizeof(netcmds));
+
+  rumble_damage_strength = extra->rumble_damage_strength;
+  rumble_damage_counter  = extra->rumble_damage_counter;
+  rumble_touch_strength  = extra->rumble_touch_strength;
+  rumble_touch_counter   = extra->rumble_touch_counter;
+  wipe_src_hold          = (int)extra->wipe_src_hold;
+  wipe_src_valid         = (int)extra->wipe_src_valid;
+
+  validcount = (int)extra->validcount;
+  R_SetFuzzPos((int)extra->fuzzpos);
+  R_SetFuzzPosTC((int)extra->fuzzpos_tc);
+  P_SetNewThinkerPresent(extra->newthinkerpresent ? true : false);
+
+  G_LoadExtraState(&extra->g_extra);
+  D_LoadExtraState(&extra->d_main);
+  R_SmoothPlaying_Load(&extra->smooth_state);
+  ST_LoadState(&extra->st_state);
+  HU_LoadState(&extra->hu_state);
+  V_SetPalette((int)extra->current_palette);
+  ST_InvalidateBackground();
+  G_SetDemoReadOffset(extra->demo_offset);
+
+  /* Restore high-level audio/music registration, then low-level SFX mixer
+   * channels and sample accumulator, then exact music synth/resampler state. */
+  S_LoadState(&extra->s_sound);
+  I_SoundLoadState(&extra->i_sound);
+  if (extra->music_size > 0)
+    (void)I_MusicUnserialize(base + extra->music_offset, extra->music_size);
 
   return true;
 }
@@ -3525,10 +3771,8 @@ static void process_gamepad_buttons(int16_t ret, unsigned num_buttons, action_lu
 static void process_gamepad_left_analog(void)
 {
    unsigned i;
-   static bool old_input_analog_l[4];
    bool new_input_analog_l[4];
    int analog_l_amplitude[4];
-   static int analog_l_modulation_state[4];
    int lsx, lsy, analog_range;
 
    // Only run once per game tic
@@ -3657,7 +3901,6 @@ process_input(void)
    int port;
    unsigned i;
    int mx, my;
-   static bool old_input_kb[117];
    bool new_input_kb[117];
    int16_t ret = 0;
 
@@ -3780,8 +4023,7 @@ process_input(void)
    if (mouse_on || doom_devices[0] == RETRO_DEVICE_KEYBOARD)
    {
       /* Mouse Input */
-      static bool old_input_mw[2];
-      static bool new_input_mw[2];
+      bool new_input_mw[2];
 
       event_t event_mouse = {0};
       event_mouse.type = ev_mouse;

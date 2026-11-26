@@ -27,6 +27,7 @@
 #include "config.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 
 #include "opl.h"
@@ -658,4 +659,113 @@ void OPL_InitRegisters(void)
 void OPL_SetPaused(int paused)
 {
     opl_paused = paused;
+}
+
+typedef struct {
+    uint32_t current_time;
+    int32_t  opl_paused;
+    uint32_t pause_offset;
+    int32_t  register_num;
+    opl_timer_t timer1;
+    opl_timer_t timer2;
+    int32_t  opl_nsrc_have;
+    int32_t  opl_nsrc_pos;
+    uint32_t opl_rs_frac;
+    uint32_t chip_size;
+} opl_hw_header_t;
+
+size_t OPL_SerializeChipAndResampler(void *dest, size_t cap)
+{
+    size_t chip_sz = Chip__Serialize(&opl_chip, NULL, 0);
+    size_t nsrc_bytes = (size_t)opl_nsrc_have * sizeof(int32_t);
+    size_t max_need = sizeof(opl_hw_header_t) + chip_sz
+                    + (size_t)OPL_NSRC_FRAMES * sizeof(int32_t);
+    size_t need = sizeof(opl_hw_header_t) + chip_sz + nsrc_bytes;
+    opl_hw_header_t hdr;
+    uint8_t *p;
+
+    if (!dest)
+        return max_need;
+    if (cap < need)
+        return 0;
+
+    memset(&hdr, 0, sizeof(hdr));
+    hdr.current_time  = current_time;
+    hdr.opl_paused    = opl_paused;
+    hdr.pause_offset  = pause_offset;
+    hdr.register_num  = register_num;
+    hdr.timer1        = timer1;
+    hdr.timer2        = timer2;
+    hdr.opl_nsrc_have = opl_nsrc_have;
+    hdr.opl_nsrc_pos  = opl_nsrc_pos;
+    hdr.opl_rs_frac   = opl_rs_frac;
+    hdr.chip_size     = (uint32_t)chip_sz;
+
+    p = (uint8_t *)dest;
+    memcpy(p, &hdr, sizeof(hdr));
+    p += sizeof(hdr);
+    if (Chip__Serialize(&opl_chip, p, chip_sz) != chip_sz)
+        return 0;
+    p += chip_sz;
+    if (nsrc_bytes > 0)
+        memcpy(p, opl_nsrc, nsrc_bytes);
+    return need;
+}
+
+int OPL_UnserializeChipAndResampler(const void *src, size_t size)
+{
+    opl_hw_header_t hdr;
+    const uint8_t *p;
+    size_t nsrc_bytes;
+
+    if (size < sizeof(hdr))
+        return 0;
+    memcpy(&hdr, src, sizeof(hdr));
+    if (hdr.opl_nsrc_have < 0 || hdr.opl_nsrc_have > OPL_NSRC_FRAMES)
+        return 0;
+    if (hdr.opl_nsrc_pos < 0 || hdr.opl_nsrc_pos > OPL_NSRC_FRAMES)
+        return 0;
+    nsrc_bytes = (size_t)hdr.opl_nsrc_have * sizeof(int32_t);
+    if (size < sizeof(hdr) + (size_t)hdr.chip_size + nsrc_bytes)
+        return 0;
+
+    p = (const uint8_t *)src + sizeof(hdr);
+    if (!Chip__Unserialize(&opl_chip, p, hdr.chip_size))
+        return 0;
+    p += hdr.chip_size;
+
+    memset(opl_nsrc, 0, sizeof(opl_nsrc));
+    if (nsrc_bytes > 0)
+        memcpy(opl_nsrc, p, nsrc_bytes);
+
+    current_time  = hdr.current_time;
+    opl_paused    = hdr.opl_paused;
+    pause_offset  = hdr.pause_offset;
+    register_num  = hdr.register_num;
+    timer1        = hdr.timer1;
+    timer2        = hdr.timer2;
+    opl_nsrc_have = hdr.opl_nsrc_have;
+    opl_nsrc_pos  = hdr.opl_nsrc_pos;
+    opl_rs_frac   = hdr.opl_rs_frac;
+    return 1;
+}
+
+int OPL_CallbackCount(void)
+{
+    return OPL_Queue_Count(callback_queue);
+}
+
+int OPL_GetCallbackEntry(int index, void **data, unsigned int *time)
+{
+    return OPL_Queue_Get(callback_queue, index, NULL, data, time);
+}
+
+void OPL_SetCallbackEntry(int index, opl_callback_t cb, void *data, unsigned int time)
+{
+    OPL_Queue_SetRaw(callback_queue, index, cb, data, time);
+}
+
+void OPL_SetCallbackCount(int count)
+{
+    OPL_Queue_SetCount(callback_queue, count);
 }

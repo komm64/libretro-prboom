@@ -175,4 +175,32 @@ size_t I_MusicSerializeMaxSize(void);
 size_t I_MusicSerialize(void *dest, size_t cap);
 int    I_MusicUnserialize(const void *src, size_t size);
 
+/* Exact mixer + SFX channel state for frame-exact save states. */
+#define I_SOUND_MAX_CHANNELS 32
+typedef struct {
+   uint32_t active;
+   uint32_t starttic;
+   int32_t  sfxid;
+   int32_t  leftvol;
+   int32_t  rightvol;
+   int32_t  handle;
+   uint32_t cur_offset;
+   uint32_t frac;
+   uint32_t step_fx;
+} i_sound_chan_state_t;
+
+typedef struct {
+   int32_t  sample_acc;
+   int32_t  currenthandle;
+   int32_t  looping;
+   int32_t  musicdies;
+   int32_t  music_last_looping;
+   int32_t  pad0;
+   uint64_t music_samples_played;
+   i_sound_chan_state_t channels[I_SOUND_MAX_CHANNELS];
+} i_sound_state_t;
+
+void I_SoundSaveState(i_sound_state_t *out);
+void I_SoundLoadState(const i_sound_state_t *in);
+
 #endif

@@ -118,4 +118,28 @@ extern int numChannels;
 //jff 3/17/98 holds last IDMUS number, or -1
 extern int idmusnum;
 
+#define S_SOUND_MAX_CHANNELS 32
+typedef struct {
+  int32_t  sfx_id;
+  uint8_t  origin_kind; /* 0=none, 1=mobj(1-based), 2=sector, 3=line */
+  uint8_t  pad[3];
+  int32_t  origin_index;
+  int32_t  handle;
+  int32_t  is_pickup;
+  int32_t  priority;
+  int32_t  volscale;
+} s_chan_save_t;
+
+typedef struct {
+  int32_t  mus_paused;
+  int32_t  mus_playing_looping;
+  int32_t  mus_playing_idx;     /* -1 = none, 0..num_music-1 = S_music slot */
+  int32_t  mus_playing_lumpnum;
+  int32_t  num_channels;
+  s_chan_save_t channels[S_SOUND_MAX_CHANNELS];
+} s_sound_state_t;
+
+void S_SaveState(s_sound_state_t *out);
+void S_LoadState(const s_sound_state_t *in);
+
 #endif

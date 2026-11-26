@@ -7337,3 +7337,15 @@ void R_WallTintReplay(void)
       }
    }
 }
+
+int R_GetFuzzPos(void)
+{
+   return fuzzpos;
+}
+
+void R_SetFuzzPos(int pos)
+{
+   if (pos < 0 || pos >= FUZZTABLE)
+      pos = 0;
+   fuzzpos = pos;
+}

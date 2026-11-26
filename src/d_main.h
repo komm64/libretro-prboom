@@ -74,4 +74,17 @@ void D_AddFile (const char *file, wad_source_t source);
 #define MAXLOADFILES 8
 extern const char *wad_files[MAXLOADFILES], *deh_files[MAXLOADFILES];
 
+typedef struct {
+  int32_t  wipegamestate;
+  int32_t  oldgamestate;
+  int32_t  in_d_wipe;
+  int32_t  advancedemo;
+  int32_t  demosequence;
+  int32_t  pagetic;
+  char     pagename[16];
+} d_main_state_t;
+
+void D_SaveExtraState(d_main_state_t *out);
+void D_LoadExtraState(const d_main_state_t *in);
+
 #endif

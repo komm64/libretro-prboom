@@ -106,4 +106,36 @@ extern int sts_pct_always_gray;// status percents do not change colors
 extern int sts_traditional_keys;  // display keys the traditional way
 
 extern int st_palette;    // cph 2006/04/06 - make palette visible
+
+typedef struct {
+  int32_t  st_firsttime;
+  uint32_t st_clock;
+  int32_t  st_msgcounter;
+  int32_t  st_chatstate;
+  int32_t  st_gamestate;
+  int32_t  st_statusbaron;
+  int32_t  st_chat;
+  int32_t  st_oldchat;
+  int32_t  st_cursoron;
+  int32_t  st_notdeathmatch;
+  int32_t  st_armson;
+  int32_t  st_fragson;
+  int32_t  st_fragscount;
+  int32_t  st_oldhealth;
+  int32_t  st_oldarmour;
+  int32_t  oldweaponsowned[NUMWEAPONS];
+  int32_t  st_facecount;
+  int32_t  st_faceindex;
+  int32_t  keyboxes[3];
+  int32_t  st_randomnumber;
+  int32_t  st_face_lastattackdown;
+  int32_t  st_face_priority;
+  int32_t  HealthMarker;
+  int32_t  ChainWiggle;
+  int32_t  st_palette;
+  int32_t  st_stopped;
+} st_save_state_t;
+
+void ST_SaveState(st_save_state_t *out);
+void ST_LoadState(const st_save_state_t *in);
 #endif

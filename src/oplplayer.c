@@ -1416,8 +1416,10 @@ static void I_OPL_RenderSamplesFloat (void *dest, unsigned nsamp)
 // host endianness for save states already; we match that convention).
 
 #define OPL_STATE_MAGIC 0x4F504C53u  /* 'OPLS' */
-#define OPL_STATE_VERSION 1u
+#define OPL_STATE_VERSION_V1 1u
+#define OPL_STATE_VERSION    2u
 #define OPL_STATE_MAX_TRACKS 256u    /* sanity ceiling */
+#define OPL_STATE_MAX_QUEUE  64u
 
 typedef struct {
     uint32_t magic;
@@ -1425,114 +1427,389 @@ typedef struct {
     uint16_t num_tracks;
     uint32_t running_tracks;
     uint32_t song_looping;
-    /* followed by num_tracks * uint32_t track positions */
 } opl_state_header_t;
+
+typedef struct {
+    int32_t  current_music_volume;
+    uint32_t num_queue;
+    uint32_t hw_size;
+    int8_t   free_order[OPL_NUM_VOICES];
+    int8_t   alloc_order[OPL_NUM_VOICES];
+    int8_t   pad[2];
+} opl_state_v2_ext_t;
+
+typedef struct {
+    int32_t  instr_idx;
+    int32_t  volume;
+    int32_t  bend;
+} opl_chan_wire_t;
+
+typedef struct {
+    uint32_t iter_pos;
+    uint32_t ticks_per_beat;
+    uint32_t ms_per_beat;
+    opl_chan_wire_t channels[MIDI_CHANNELS_PER_TRACK];
+} opl_track_wire_t;
+
+typedef struct {
+    int32_t  instr_idx;
+    uint32_t current_instr_voice;
+    int32_t  chan_track_idx;
+    int32_t  chan_idx;
+    uint32_t key;
+    uint32_t note;
+    uint32_t freq;
+    uint32_t note_volume;
+    uint32_t reg_volume;
+} opl_voice_wire_t;
+
+typedef struct {
+    int32_t  track_idx;
+    uint32_t time;
+} opl_qentry_wire_t;
+
+static int32_t OPL_EncodeInstr(const genmidi_instr_t *instr)
+{
+    if (!instr)
+        return -1;
+    if (main_instrs && instr >= main_instrs && instr < main_instrs + GENMIDI_NUM_INSTRS)
+        return (int32_t)(instr - main_instrs);
+    if (percussion_instrs && instr >= percussion_instrs && instr < percussion_instrs + 47)
+        return (int32_t)(GENMIDI_NUM_INSTRS + (instr - percussion_instrs));
+    return -1;
+}
+
+static const genmidi_instr_t *OPL_DecodeInstr(int32_t idx)
+{
+    if (idx < 0)
+        return NULL;
+    if (idx < GENMIDI_NUM_INSTRS)
+        return main_instrs ? &main_instrs[idx] : NULL;
+    if (idx < GENMIDI_NUM_INSTRS + 47)
+        return percussion_instrs ? &percussion_instrs[idx - GENMIDI_NUM_INSTRS] : NULL;
+    return NULL;
+}
 
 static size_t I_OPL_SerializeState(void *dest, size_t cap)
 {
     opl_state_header_t hdr;
+    opl_state_v2_ext_t ext;
     uint8_t *p;
-    unsigned i;
-    size_t need;
+    unsigned i, j;
+    int qcnt;
+    size_t hw_max, hw_written, fixed_need, total;
+    opl_voice_t *rover;
 
     if (!music_initialized)              return 0;
     if (!current_song || tracks == NULL) return 0;
     if (num_tracks == 0)                 return 0;
     if (num_tracks > OPL_STATE_MAX_TRACKS) return 0;
 
-    need = sizeof(opl_state_header_t) + num_tracks * sizeof(uint32_t);
+    qcnt = OPL_CallbackCount();
+    if (qcnt < 0) qcnt = 0;
+    if ((unsigned)qcnt > OPL_STATE_MAX_QUEUE)
+        qcnt = (int)OPL_STATE_MAX_QUEUE;
+
+    hw_max = OPL_SerializeChipAndResampler(NULL, 0);
+    fixed_need = sizeof(opl_state_header_t)
+               + sizeof(opl_state_v2_ext_t)
+               + (size_t)num_tracks * sizeof(opl_track_wire_t)
+               + (size_t)OPL_NUM_VOICES * sizeof(opl_voice_wire_t)
+               + (size_t)qcnt * sizeof(opl_qentry_wire_t);
+
     if (!dest)
-        return need;   /* size-query mode */
-    if (cap < need)
+    {
+        size_t max_fixed = sizeof(opl_state_header_t)
+                         + sizeof(opl_state_v2_ext_t)
+                         + (size_t)num_tracks * sizeof(opl_track_wire_t)
+                         + (size_t)OPL_NUM_VOICES * sizeof(opl_voice_wire_t)
+                         + (size_t)OPL_STATE_MAX_QUEUE * sizeof(opl_qentry_wire_t);
+        return max_fixed + hw_max;
+    }
+    if (cap < fixed_need)
         return 0;
+
+    memset(&hdr, 0, sizeof(hdr));
+    memset(&ext, 0, sizeof(ext));
 
     hdr.magic          = OPL_STATE_MAGIC;
     hdr.version        = OPL_STATE_VERSION;
     hdr.num_tracks     = (uint16_t)num_tracks;
     hdr.running_tracks = running_tracks;
     hdr.song_looping   = song_looping ? 1u : 0u;
-    memcpy(dest, &hdr, sizeof hdr);
-    p = (uint8_t*)dest + sizeof hdr;
+
+    ext.current_music_volume = current_music_volume;
+    ext.num_queue            = (uint32_t)qcnt;
+    for (i = 0; i < OPL_NUM_VOICES; i++)
+    {
+        ext.free_order[i]  = -1;
+        ext.alloc_order[i] = -1;
+    }
+    i = 0;
+    for (rover = voice_free_list; rover != NULL && i < OPL_NUM_VOICES; rover = rover->next)
+        ext.free_order[i++] = (int8_t)rover->index;
+    i = 0;
+    for (rover = voice_alloced_list; rover != NULL && i < OPL_NUM_VOICES; rover = rover->next)
+        ext.alloc_order[i++] = (int8_t)rover->index;
+
+    p = (uint8_t *)dest + sizeof(hdr) + sizeof(ext);
+
     for (i = 0; i < num_tracks; i++)
     {
-        uint32_t pos = (uint32_t)MIDI_IteratorPosition(tracks[i].iter);
-        memcpy(p, &pos, sizeof pos);
-        p += sizeof pos;
+        opl_track_wire_t tw;
+        memset(&tw, 0, sizeof(tw));
+        tw.iter_pos       = (uint32_t)MIDI_IteratorPosition(tracks[i].iter);
+        tw.ticks_per_beat = tracks[i].ticks_per_beat;
+        tw.ms_per_beat    = tracks[i].ms_per_beat;
+        for (j = 0; j < MIDI_CHANNELS_PER_TRACK; j++)
+        {
+            tw.channels[j].instr_idx = OPL_EncodeInstr(tracks[i].channels[j].instrument);
+            tw.channels[j].volume    = tracks[i].channels[j].volume;
+            tw.channels[j].bend      = tracks[i].channels[j].bend;
+        }
+        memcpy(p, &tw, sizeof(tw));
+        p += sizeof(tw);
     }
-    return need;
+
+    for (i = 0; i < OPL_NUM_VOICES; i++)
+    {
+        opl_voice_wire_t vw;
+        unsigned t;
+        memset(&vw, 0, sizeof(vw));
+        vw.instr_idx           = OPL_EncodeInstr(voices[i].current_instr);
+        vw.current_instr_voice = voices[i].current_instr_voice;
+        vw.chan_track_idx      = -1;
+        vw.chan_idx            = -1;
+        if (voices[i].channel != NULL)
+        {
+            for (t = 0; t < num_tracks; t++)
+            {
+                if (voices[i].channel >= &tracks[t].channels[0] &&
+                    voices[i].channel <  &tracks[t].channels[MIDI_CHANNELS_PER_TRACK])
+                {
+                    vw.chan_track_idx = (int32_t)t;
+                    vw.chan_idx = (int32_t)(voices[i].channel - &tracks[t].channels[0]);
+                    break;
+                }
+            }
+        }
+        vw.key         = voices[i].key;
+        vw.note        = voices[i].note;
+        vw.freq        = voices[i].freq;
+        vw.note_volume = voices[i].note_volume;
+        vw.reg_volume  = voices[i].reg_volume;
+        memcpy(p, &vw, sizeof(vw));
+        p += sizeof(vw);
+    }
+
+    for (i = 0; i < (unsigned)qcnt; i++)
+    {
+        opl_qentry_wire_t qw;
+        void *qdata = NULL;
+        unsigned int qtime = 0;
+        memset(&qw, 0, sizeof(qw));
+        qw.track_idx = -1;
+        if (OPL_GetCallbackEntry((int)i, &qdata, &qtime) && qdata != NULL)
+        {
+            opl_track_data_t *td = (opl_track_data_t *)qdata;
+            if (td >= tracks && td < tracks + num_tracks)
+                qw.track_idx = (int32_t)(td - tracks);
+            qw.time = qtime;
+        }
+        memcpy(p, &qw, sizeof(qw));
+        p += sizeof(qw);
+    }
+
+    hw_written = OPL_SerializeChipAndResampler(p, cap - fixed_need);
+    if (hw_written == 0)
+        return 0;
+    ext.hw_size = (uint32_t)hw_written;
+    total = fixed_need + hw_written;
+
+    memcpy(dest, &hdr, sizeof(hdr));
+    memcpy((uint8_t *)dest + sizeof(hdr), &ext, sizeof(ext));
+    return total;
 }
 
 static int I_OPL_UnserializeState(const void *src, size_t size)
 {
     opl_state_header_t hdr;
-    uint32_t positions[OPL_STATE_MAX_TRACKS];
     const uint8_t *p;
-    unsigned i;
+    unsigned i, j;
     const midi_file_t *song;
 
     if (!music_initialized)                       return 0;
     if (size < sizeof(opl_state_header_t))        return 0;
     memcpy(&hdr, src, sizeof hdr);
     if (hdr.magic      != OPL_STATE_MAGIC)        return 0;
-    if (hdr.version    != OPL_STATE_VERSION)      return 0;
     if (hdr.num_tracks == 0)                      return 0;
     if (hdr.num_tracks >  OPL_STATE_MAX_TRACKS)   return 0;
-    if (size < sizeof hdr + hdr.num_tracks * sizeof(uint32_t)) return 0;
 
-    /* Need the current song to fast-forward into.  If the host stopped
-     * music between save and load, give up rather than try to synthesise
-     * playback from no handle.  Playback will stay stopped, which is the
-     * status-quo behaviour for save-state restore without this hook. */
     song = current_song;
     if (!song)
         return 0;
-    /* And the saved track count must match the loaded song.  A mismatch
-     * means the state was taken under a different MIDI; refusing is
-     * safer than mis-indexing. */
     if (hdr.num_tracks != MIDI_NumTracks(song))
         return 0;
 
-    p = (const uint8_t*)src + sizeof hdr;
-    for (i = 0; i < hdr.num_tracks; i++)
+    if (hdr.version == OPL_STATE_VERSION)
     {
-        memcpy(&positions[i], p, sizeof(uint32_t));
-        p += sizeof(uint32_t);
-    }
+        opl_state_v2_ext_t ext;
+        size_t need;
+        opl_voice_t **tail;
 
-    /* Tear down and rebuild from the same MIDI handle.  StopSong clears
-     * tracks and zeroes current_song; PlaySong reallocates tracks and
-     * re-schedules event 0 for each.  We then drop those just-scheduled
-     * callbacks and walk forward in track-event space. */
-    I_OPL_StopSong();
-    I_OPL_PlaySong(song, hdr.song_looping ? 1 : 0);
-    OPL_ClearCallbacks();
-    running_tracks = hdr.running_tracks;
+        if (size < sizeof(hdr) + sizeof(ext))
+            return 0;
+        memcpy(&ext, (const uint8_t *)src + sizeof(hdr), sizeof(ext));
+        if (ext.num_queue > OPL_STATE_MAX_QUEUE)
+            return 0;
 
-    for (i = 0; i < num_tracks; i++)
-    {
-        opl_track_data_t *t = &tracks[i];
-        midi_event_t *event;
-        int hit_end = 0;
+        need = sizeof(hdr) + sizeof(ext)
+             + (size_t)hdr.num_tracks * sizeof(opl_track_wire_t)
+             + (size_t)OPL_NUM_VOICES * sizeof(opl_voice_wire_t)
+             + (size_t)ext.num_queue * sizeof(opl_qentry_wire_t)
+             + (size_t)ext.hw_size;
+        if (size < need)
+            return 0;
 
-        while (MIDI_IteratorPosition(t->iter) < positions[i])
+        if (!tracks || num_tracks != hdr.num_tracks)
         {
-            if (!MIDI_GetNextEvent(t->iter, &event))
+            I_OPL_StopSong();
+            I_OPL_PlaySong(song, hdr.song_looping ? 1 : 0);
+        }
+
+        OPL_ClearCallbacks();
+        running_tracks       = hdr.running_tracks;
+        song_looping         = hdr.song_looping ? true : false;
+        current_music_volume = ext.current_music_volume;
+
+        p = (const uint8_t *)src + sizeof(hdr) + sizeof(ext);
+
+        for (i = 0; i < num_tracks; i++)
+        {
+            opl_track_wire_t tw;
+            memcpy(&tw, p, sizeof(tw));
+            p += sizeof(tw);
+            MIDI_SetIteratorPosition(tracks[i].iter, tw.iter_pos);
+            tracks[i].ticks_per_beat = tw.ticks_per_beat;
+            tracks[i].ms_per_beat    = tw.ms_per_beat;
+            for (j = 0; j < MIDI_CHANNELS_PER_TRACK; j++)
             {
-                hit_end = 1;
-                break;
-            }
-            ProcessEvent(t, event);
-            if (event->event_type == MIDI_EVENT_META &&
-                event->data.meta.type == MIDI_META_END_OF_TRACK)
-            {
-                hit_end = 1;
-                break;
+                tracks[i].channels[j].instrument = OPL_DecodeInstr(tw.channels[j].instr_idx);
+                tracks[i].channels[j].volume     = tw.channels[j].volume;
+                tracks[i].channels[j].bend       = tw.channels[j].bend;
             }
         }
-        if (!hit_end)
-            ScheduleTrack(t);
+
+        for (i = 0; i < OPL_NUM_VOICES; i++)
+        {
+            opl_voice_wire_t vw;
+            memcpy(&vw, p, sizeof(vw));
+            p += sizeof(vw);
+            voices[i].index               = (int)i;
+            voices[i].op1                 = voice_operators[0][i];
+            voices[i].op2                 = voice_operators[1][i];
+            voices[i].current_instr       = OPL_DecodeInstr(vw.instr_idx);
+            voices[i].current_instr_voice = vw.current_instr_voice;
+            if (vw.chan_track_idx >= 0 && (unsigned)vw.chan_track_idx < num_tracks &&
+                vw.chan_idx >= 0 && vw.chan_idx < MIDI_CHANNELS_PER_TRACK)
+                voices[i].channel = &tracks[vw.chan_track_idx].channels[vw.chan_idx];
+            else
+                voices[i].channel = NULL;
+            voices[i].key         = vw.key;
+            voices[i].note        = vw.note;
+            voices[i].freq        = vw.freq;
+            voices[i].note_volume = vw.note_volume;
+            voices[i].reg_volume  = vw.reg_volume;
+            voices[i].next        = NULL;
+        }
+
+        voice_free_list = NULL;
+        tail = &voice_free_list;
+        for (i = 0; i < OPL_NUM_VOICES; i++)
+        {
+            int idx = ext.free_order[i];
+            if (idx < 0 || idx >= OPL_NUM_VOICES)
+                break;
+            *tail = &voices[idx];
+            voices[idx].next = NULL;
+            tail = &voices[idx].next;
+        }
+
+        voice_alloced_list = NULL;
+        tail = &voice_alloced_list;
+        for (i = 0; i < OPL_NUM_VOICES; i++)
+        {
+            int idx = ext.alloc_order[i];
+            if (idx < 0 || idx >= OPL_NUM_VOICES)
+                break;
+            *tail = &voices[idx];
+            voices[idx].next = NULL;
+            tail = &voices[idx].next;
+        }
+
+        OPL_SetCallbackCount((int)ext.num_queue);
+        for (i = 0; i < ext.num_queue; i++)
+        {
+            opl_qentry_wire_t qw;
+            void *qptr = NULL;
+            memcpy(&qw, p, sizeof(qw));
+            p += sizeof(qw);
+            if (qw.track_idx >= 0 && (unsigned)qw.track_idx < num_tracks)
+                qptr = &tracks[qw.track_idx];
+            OPL_SetCallbackEntry((int)i, TrackTimerCallback, qptr, qw.time);
+        }
+
+        if (!OPL_UnserializeChipAndResampler(p, ext.hw_size))
+            return 0;
+        return 1;
     }
-    return 1;
+
+    if (hdr.version == OPL_STATE_VERSION_V1)
+    {
+        uint32_t positions[OPL_STATE_MAX_TRACKS];
+        if (size < sizeof hdr + hdr.num_tracks * sizeof(uint32_t))
+            return 0;
+
+        p = (const uint8_t*)src + sizeof hdr;
+        for (i = 0; i < hdr.num_tracks; i++)
+        {
+            memcpy(&positions[i], p, sizeof(uint32_t));
+            p += sizeof(uint32_t);
+        }
+
+        I_OPL_StopSong();
+        I_OPL_PlaySong(song, hdr.song_looping ? 1 : 0);
+        OPL_ClearCallbacks();
+        running_tracks = hdr.running_tracks;
+
+        for (i = 0; i < num_tracks; i++)
+        {
+            opl_track_data_t *t = &tracks[i];
+            midi_event_t *event;
+            int hit_end = 0;
+
+            while (MIDI_IteratorPosition(t->iter) < positions[i])
+            {
+                if (!MIDI_GetNextEvent(t->iter, &event))
+                {
+                    hit_end = 1;
+                    break;
+                }
+                ProcessEvent(t, event);
+                if (event->event_type == MIDI_EVENT_META &&
+                    event->data.meta.type == MIDI_META_END_OF_TRACK)
+                {
+                    hit_end = 1;
+                    break;
+                }
+            }
+            if (!hit_end)
+                ScheduleTrack(t);
+        }
+        return 1;
+    }
+
+    return 0;
 }
 
 const music_player_t opl_synth_player =

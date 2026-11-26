@@ -262,6 +262,7 @@ music_player_t* current_player = NULL;
 static int music_system_up = 0;
 
 static channel_t channels[NUM_CHANNELS];
+static fixed_t   sample_acc = 0;
 
 
 /* i_sound */
@@ -834,7 +835,6 @@ void I_UpdateSound(void)
     * engaging the frontend resampler and drifting A/V sync. */
    if (tic_vars.sample_step)
    {
-      static fixed_t sample_acc = 0;
       sample_acc += tic_vars.sample_step;
       out_frames  = sample_acc >> FRACBITS;
       sample_acc &= (FRACUNIT - 1);
@@ -1275,7 +1275,10 @@ int I_MusicUnserialize(const void *src, size_t size)
       {
          if (current_player->unserialize(p + MUSIC_GENERIC_HDR_SIZE,
                                           size - MUSIC_GENERIC_HDR_SIZE) == 1)
+         {
+            music_samples_played = target;
             return 1;
+         }
       }
 
       /* Render-replay fallback using the GMUS sample count.  This
@@ -1631,4 +1634,68 @@ int I_SetSoundRate(int rate)
       log_cb(RETRO_LOG_INFO, "I_SetSoundRate: output rate %d Hz\n", rate);
 
    return rate;
+}
+
+void I_SoundSaveState(i_sound_state_t *out)
+{
+   int i;
+
+   memset(out, 0, sizeof(*out));
+   out->sample_acc           = (int32_t)sample_acc;
+   out->currenthandle        = (int32_t)currenthandle;
+   out->looping              = (int32_t)looping;
+   out->musicdies            = (int32_t)musicdies;
+   out->music_last_looping   = (int32_t)music_last_looping;
+   out->music_samples_played = music_samples_played;
+
+   for (i = 0; i < NUM_CHANNELS && i < I_SOUND_MAX_CHANNELS; i++)
+   {
+      if (channels[i].snd_start_ptr)
+      {
+         out->channels[i].active     = 1u;
+         out->channels[i].starttic   = (uint32_t)channels[i].starttic;
+         out->channels[i].sfxid      = (int32_t)channels[i].sfxid;
+         out->channels[i].leftvol    = (int32_t)channels[i].leftvol;
+         out->channels[i].rightvol   = (int32_t)channels[i].rightvol;
+         out->channels[i].handle     = (int32_t)channels[i].handle;
+         out->channels[i].cur_offset = (uint32_t)(channels[i].cur - channels[i].snd_start_ptr);
+         out->channels[i].frac       = (uint32_t)channels[i].frac;
+         out->channels[i].step_fx    = (uint32_t)channels[i].step_fx;
+      }
+   }
+}
+
+void I_SoundLoadState(const i_sound_state_t *in)
+{
+   int i;
+
+   sample_acc           = (fixed_t)in->sample_acc;
+   currenthandle        = (int)in->currenthandle;
+   looping              = (int)in->looping;
+   musicdies            = (int)in->musicdies;
+   music_last_looping   = (int)in->music_last_looping;
+   music_samples_played = in->music_samples_played;
+
+   for (i = 0; i < NUM_CHANNELS && i < I_SOUND_MAX_CHANNELS; i++)
+   {
+      memset(&channels[i], 0, sizeof(channel_t));
+      if (in->channels[i].active)
+      {
+         int id = (int)in->channels[i].sfxid;
+         if (id > 0 && id < num_sfx && S_sfx[id].data && lengths &&
+             in->channels[i].cur_offset <= (uint32_t)lengths[id])
+         {
+            channels[i].snd_start_ptr = (int16_t *)S_sfx[id].data;
+            channels[i].snd_end_ptr   = channels[i].snd_start_ptr + lengths[id];
+            channels[i].cur           = channels[i].snd_start_ptr + in->channels[i].cur_offset;
+            channels[i].starttic      = (unsigned int)in->channels[i].starttic;
+            channels[i].sfxid         = id;
+            channels[i].leftvol       = (int)in->channels[i].leftvol;
+            channels[i].rightvol      = (int)in->channels[i].rightvol;
+            channels[i].handle        = (int)in->channels[i].handle;
+            channels[i].frac          = (unsigned int)in->channels[i].frac;
+            channels[i].step_fx       = in->channels[i].step_fx ? (unsigned int)in->channels[i].step_fx : 1u;
+         }
+      }
+   }
 }
