@@ -124,6 +124,12 @@ void OPL_FlushResampler (void);
 
 
 void OPL_SetCallback(unsigned int ms, opl_callback_t callback, void *data);
+void OPL_SetCallbackSamples(unsigned int samples, opl_callback_t callback, void *data);
+int  OPL_GetCallbackRemaining(void *data, unsigned int *rem_samples);
+void OPL_GetResamplerState(unsigned int *nsrc_have, unsigned int *nsrc_pos,
+                           unsigned int *rs_frac);
+void OPL_RestoreResamplerState(unsigned int nsrc_have, unsigned int nsrc_pos,
+                               unsigned int rs_frac);
 
 void OPL_ClearCallbacks(void);
 

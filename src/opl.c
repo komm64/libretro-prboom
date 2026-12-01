@@ -266,6 +266,28 @@ void OPL_SetCallback(unsigned int ms,
                    current_time - pause_offset + (ms * opl_sample_rate) / 1000);
 }
 
+void OPL_SetCallbackSamples(unsigned int samples,
+                            opl_callback_t callback,
+                            void *data)
+{
+    OPL_Queue_Push(callback_queue, callback, data,
+                   current_time - pause_offset + samples);
+}
+
+int OPL_GetCallbackRemaining(void *data, unsigned int *rem_samples)
+{
+    unsigned int cb_time;
+    unsigned int now;
+
+    if (!callback_queue || !OPL_Queue_FindTime(callback_queue, data, &cb_time))
+        return 0;
+
+    now = current_time - pause_offset;
+    if (rem_samples)
+        *rem_samples = (cb_time > now) ? (cb_time - now) : 0u;
+    return 1;
+}
+
 void OPL_ClearCallbacks(void)
 {
     OPL_Queue_Clear(callback_queue);
@@ -528,6 +550,31 @@ void OPL_FlushResampler (void)
     opl_nsrc_have = 0;
     opl_nsrc_pos  = 0;
     opl_rs_frac   = 0;
+}
+
+void OPL_GetResamplerState(unsigned int *nsrc_have, unsigned int *nsrc_pos,
+                           unsigned int *rs_frac)
+{
+    if (nsrc_have) *nsrc_have = (unsigned int)opl_nsrc_have;
+    if (nsrc_pos)  *nsrc_pos  = (unsigned int)opl_nsrc_pos;
+    if (rs_frac)   *rs_frac   = opl_rs_frac;
+}
+
+void OPL_RestoreResamplerState(unsigned int nsrc_have, unsigned int nsrc_pos,
+                               unsigned int rs_frac)
+{
+    if (nsrc_have > OPL_NSRC_FRAMES)
+        nsrc_have = OPL_NSRC_FRAMES;
+    if (nsrc_pos > nsrc_have)
+        nsrc_pos = nsrc_have;
+    opl_nsrc_have = (int)nsrc_have;
+    opl_nsrc_pos  = (int)nsrc_pos;
+    opl_rs_frac   = rs_frac;
+    /* Refill the buffered native lookahead samples from the current chip
+     * state without advancing current_time or firing MIDI callbacks, so the
+     * resampler's refill cadence matches the pre-save stream exactly. */
+    if (opl_nsrc_have > 0)
+        Chip__GenerateBlock2(&opl_chip, (unsigned)opl_nsrc_have, opl_nsrc);
 }
 
 void OPL_WritePort(opl_port_t port, unsigned int value)

@@ -2223,6 +2223,7 @@ intp_pack(int *val) {
 
 void
 WI_Save(struct wi_state *save) {
+  memset(save, 0, sizeof(*save));
   save->state = state;
   save->cnt = cnt;
   save->bcnt = bcnt;

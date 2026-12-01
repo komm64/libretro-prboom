@@ -189,6 +189,9 @@ void TryRunTics (void);
 
 void D_InitNetGame (void); // This does the setup
 
+void D_SavePendingTiccmd(int32_t *maketic_out, ticcmd_t *cmd_out);
+void D_LoadPendingTiccmd(int32_t saved_maketic, const ticcmd_t *saved_cmd);
+
 extern  doomcom_t  *doomcom;
 
 #endif

@@ -1416,8 +1416,10 @@ static void I_OPL_RenderSamplesFloat (void *dest, unsigned nsamp)
 // host endianness for save states already; we match that convention).
 
 #define OPL_STATE_MAGIC 0x4F504C53u  /* 'OPLS' */
-#define OPL_STATE_VERSION 1u
+#define OPL_STATE_VERSION_1 1u
+#define OPL_STATE_VERSION_2 2u
 #define OPL_STATE_MAX_TRACKS 256u    /* sanity ceiling */
+#define OPL_STATE_NO_CALLBACK 0xFFFFFFFFu
 
 typedef struct {
     uint32_t magic;
@@ -1428,56 +1430,125 @@ typedef struct {
     /* followed by num_tracks * uint32_t track positions */
 } opl_state_header_t;
 
+typedef struct {
+    uint32_t magic;
+    uint16_t version;
+    uint16_t num_tracks;
+    uint32_t running_tracks;
+    uint32_t song_looping;
+    uint32_t nsrc_have;
+    uint32_t nsrc_pos;
+    uint32_t rs_frac;
+    /* followed by num_tracks * uint32_t track positions,
+     * then num_tracks * uint32_t remaining callback samples */
+} opl_state_header_v2_t;
+
 static size_t I_OPL_SerializeState(void *dest, size_t cap)
 {
-    opl_state_header_t hdr;
     uint8_t *p;
     unsigned i;
-    size_t need;
+    size_t need_v2;
+    size_t need_v1;
 
     if (!music_initialized)              return 0;
     if (!current_song || tracks == NULL) return 0;
     if (num_tracks == 0)                 return 0;
     if (num_tracks > OPL_STATE_MAX_TRACKS) return 0;
 
-    need = sizeof(opl_state_header_t) + num_tracks * sizeof(uint32_t);
+    need_v2 = sizeof(opl_state_header_v2_t) + num_tracks * 2 * sizeof(uint32_t);
+    need_v1 = sizeof(opl_state_header_t) + num_tracks * sizeof(uint32_t);
     if (!dest)
-        return need;   /* size-query mode */
-    if (cap < need)
+        return need_v2;   /* size-query mode */
+
+    if (cap >= need_v2)
+    {
+        opl_state_header_v2_t hdr;
+        unsigned int nsrc_have = 0, nsrc_pos = 0, rs_frac = 0;
+
+        OPL_GetResamplerState(&nsrc_have, &nsrc_pos, &rs_frac);
+        hdr.magic          = OPL_STATE_MAGIC;
+        hdr.version        = OPL_STATE_VERSION_2;
+        hdr.num_tracks     = (uint16_t)num_tracks;
+        hdr.running_tracks = running_tracks;
+        hdr.song_looping   = song_looping ? 1u : 0u;
+        hdr.nsrc_have      = (uint32_t)nsrc_have;
+        hdr.nsrc_pos       = (uint32_t)nsrc_pos;
+        hdr.rs_frac        = (uint32_t)rs_frac;
+        memcpy(dest, &hdr, sizeof hdr);
+        p = (uint8_t*)dest + sizeof hdr;
+        for (i = 0; i < num_tracks; i++)
+        {
+            uint32_t pos = (uint32_t)MIDI_IteratorPosition(tracks[i].iter);
+            memcpy(p, &pos, sizeof pos);
+            p += sizeof pos;
+        }
+        for (i = 0; i < num_tracks; i++)
+        {
+            unsigned int rem = 0;
+            uint32_t rem32 = OPL_GetCallbackRemaining(&tracks[i], &rem)
+                           ? (uint32_t)rem
+                           : OPL_STATE_NO_CALLBACK;
+            memcpy(p, &rem32, sizeof rem32);
+            p += sizeof rem32;
+        }
+        return need_v2;
+    }
+
+    if (cap < need_v1)
         return 0;
 
-    hdr.magic          = OPL_STATE_MAGIC;
-    hdr.version        = OPL_STATE_VERSION;
-    hdr.num_tracks     = (uint16_t)num_tracks;
-    hdr.running_tracks = running_tracks;
-    hdr.song_looping   = song_looping ? 1u : 0u;
-    memcpy(dest, &hdr, sizeof hdr);
-    p = (uint8_t*)dest + sizeof hdr;
-    for (i = 0; i < num_tracks; i++)
     {
-        uint32_t pos = (uint32_t)MIDI_IteratorPosition(tracks[i].iter);
-        memcpy(p, &pos, sizeof pos);
-        p += sizeof pos;
+        opl_state_header_t hdr;
+        hdr.magic          = OPL_STATE_MAGIC;
+        hdr.version        = OPL_STATE_VERSION_1;
+        hdr.num_tracks     = (uint16_t)num_tracks;
+        hdr.running_tracks = running_tracks;
+        hdr.song_looping   = song_looping ? 1u : 0u;
+        memcpy(dest, &hdr, sizeof hdr);
+        p = (uint8_t*)dest + sizeof hdr;
+        for (i = 0; i < num_tracks; i++)
+        {
+            uint32_t pos = (uint32_t)MIDI_IteratorPosition(tracks[i].iter);
+            memcpy(p, &pos, sizeof pos);
+            p += sizeof pos;
+        }
+        return need_v1;
     }
-    return need;
 }
 
 static int I_OPL_UnserializeState(const void *src, size_t size)
 {
     opl_state_header_t hdr;
+    opl_state_header_v2_t hdr2;
     uint32_t positions[OPL_STATE_MAX_TRACKS];
+    uint32_t remaining[OPL_STATE_MAX_TRACKS];
     const uint8_t *p;
     unsigned i;
     const midi_file_t *song;
+    int is_v2 = 0;
 
     if (!music_initialized)                       return 0;
     if (size < sizeof(opl_state_header_t))        return 0;
     memcpy(&hdr, src, sizeof hdr);
-    if (hdr.magic      != OPL_STATE_MAGIC)        return 0;
-    if (hdr.version    != OPL_STATE_VERSION)      return 0;
+    if (hdr.magic != OPL_STATE_MAGIC)             return 0;
     if (hdr.num_tracks == 0)                      return 0;
-    if (hdr.num_tracks >  OPL_STATE_MAX_TRACKS)   return 0;
-    if (size < sizeof hdr + hdr.num_tracks * sizeof(uint32_t)) return 0;
+    if (hdr.num_tracks > OPL_STATE_MAX_TRACKS)    return 0;
+
+    if (hdr.version == OPL_STATE_VERSION_2)
+    {
+        if (size < sizeof(opl_state_header_v2_t)
+                   + hdr.num_tracks * 2 * sizeof(uint32_t))
+            return 0;
+        memcpy(&hdr2, src, sizeof hdr2);
+        is_v2 = 1;
+    }
+    else if (hdr.version == OPL_STATE_VERSION_1)
+    {
+        if (size < sizeof hdr + hdr.num_tracks * sizeof(uint32_t))
+            return 0;
+    }
+    else
+        return 0;
 
     /* Need the current song to fast-forward into.  If the host stopped
      * music between save and load, give up rather than try to synthesise
@@ -1492,11 +1563,19 @@ static int I_OPL_UnserializeState(const void *src, size_t size)
     if (hdr.num_tracks != MIDI_NumTracks(song))
         return 0;
 
-    p = (const uint8_t*)src + sizeof hdr;
+    p = (const uint8_t*)src + (is_v2 ? sizeof(hdr2) : sizeof(hdr));
     for (i = 0; i < hdr.num_tracks; i++)
     {
         memcpy(&positions[i], p, sizeof(uint32_t));
         p += sizeof(uint32_t);
+    }
+    if (is_v2)
+    {
+        for (i = 0; i < hdr.num_tracks; i++)
+        {
+            memcpy(&remaining[i], p, sizeof(uint32_t));
+            p += sizeof(uint32_t);
+        }
     }
 
     /* Tear down and rebuild from the same MIDI handle.  StopSong clears
@@ -1529,9 +1608,16 @@ static int I_OPL_UnserializeState(const void *src, size_t size)
                 break;
             }
         }
-        if (!hit_end)
+        if (is_v2)
+        {
+            if (!hit_end && remaining[i] != OPL_STATE_NO_CALLBACK)
+                OPL_SetCallbackSamples(remaining[i], TrackTimerCallback, t);
+        }
+        else if (!hit_end)
             ScheduleTrack(t);
     }
+    if (is_v2)
+        OPL_RestoreResamplerState(hdr2.nsrc_have, hdr2.nsrc_pos, hdr2.rs_frac);
     return 1;
 }
 

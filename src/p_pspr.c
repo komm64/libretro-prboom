@@ -2516,6 +2516,44 @@ void P_SetupPsprites(player_t *player)
  * recent psprite tic, for weapon sprite interpolation in R_DrawPSprite. */
 psp_inter_t psp_oldpos[MAXPLAYERS][NUMPSPRITES];
 
+void P_SavePspriteOldPos(struct psp_oldpos_state *save)
+{
+  int p, i;
+
+  memset(save, 0, sizeof(*save));
+  for (p = 0; p < MAXPLAYERS; p++)
+  {
+    for (i = 0; i < NUMPSPRITES; i++)
+    {
+      save->entries[p][i].sx = psp_oldpos[p][i].sx;
+      save->entries[p][i].sy = psp_oldpos[p][i].sy;
+      save->entries[p][i].state_idx = psp_oldpos[p][i].state
+        ? (int32_t)(psp_oldpos[p][i].state - states)
+        : -1;
+    }
+  }
+}
+
+void P_LoadPspriteOldPos(const struct psp_oldpos_state *save)
+{
+  int p, i;
+
+  if (!save)
+    return;
+  for (p = 0; p < MAXPLAYERS; p++)
+  {
+    for (i = 0; i < NUMPSPRITES; i++)
+    {
+      int32_t idx = save->entries[p][i].state_idx;
+      psp_oldpos[p][i].sx    = save->entries[p][i].sx;
+      psp_oldpos[p][i].sy    = save->entries[p][i].sy;
+      psp_oldpos[p][i].state = (idx >= 0 && idx < num_states)
+        ? &states[idx]
+        : NULL;
+    }
+  }
+}
+
 void P_MovePsprites(player_t *player)
 {
   int i;

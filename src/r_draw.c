@@ -371,6 +371,18 @@ static int fuzzoffset[FUZZTABLE];
 
 static int fuzzpos = 0;
 
+int R_GetFuzzPos(void)
+{
+   return fuzzpos;
+}
+
+void R_SetFuzzPos(int pos)
+{
+   if (pos < 0 || pos >= FUZZTABLE)
+      pos = 0;
+   fuzzpos = pos;
+}
+
 // render pipelines
 #define RDC_STANDARD      1
 #define RDC_TRANSLATED    4

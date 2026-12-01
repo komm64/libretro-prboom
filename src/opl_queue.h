@@ -40,5 +40,7 @@ void OPL_Queue_Push(opl_callback_queue_t *queue,
 int OPL_Queue_Pop(opl_callback_queue_t *queue,
                   opl_callback_t *callback, void **data);
 unsigned int OPL_Queue_Peek(opl_callback_queue_t *queue);
+int OPL_Queue_FindTime(opl_callback_queue_t *queue, void *data,
+                       unsigned int *time_out);
 
 #endif /* #ifndef OPL_QUEUE_H */

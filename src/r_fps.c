@@ -167,6 +167,7 @@ void R_ResetViewInterpolation ()
 
 static void R_CopyInterpToOld (int i)
 {
+  oldipos[i][1] = 0;
   switch (curipos[i].type)
   {
   case INTERP_SectorFloor:
@@ -634,6 +635,98 @@ void R_StopInterpolationIfNeeded(thinker_t *th)
       {
         R_StopInterpolation (INTERP_Vertex, po->segs[i]->v1);
         R_StopInterpolation (INTERP_Vertex, po->segs[i]->v2);
+      }
+    }
+  }
+}
+
+void R_SaveInterpolations(struct r_interp_state *save)
+{
+  int i;
+  uint32_t out = 0;
+
+  memset(save, 0, sizeof(*save));
+  if (!movement_smooth || !curipos || !oldipos)
+    return;
+
+  for (i = 0; i < numinterpolations && out < R_MAX_SAVED_INTERPS; i++)
+  {
+    int32_t idx = -1;
+    switch (curipos[i].type)
+    {
+      case INTERP_SectorFloor:
+      case INTERP_SectorCeiling:
+      case INTERP_FloorPanning:
+      case INTERP_CeilingPanning:
+      case INTERP_SectorLight:
+        if (sectors)
+          idx = (int32_t)((sector_t *)curipos[i].address - sectors);
+        break;
+      case INTERP_WallPanning:
+        if (sides)
+          idx = (int32_t)((side_t *)curipos[i].address - sides);
+        break;
+      case INTERP_Vertex:
+        if (vertexes)
+          idx = (int32_t)((vertex_t *)curipos[i].address - vertexes);
+        break;
+    }
+    if (idx < 0)
+      continue;
+    save->entries[out].type  = (int32_t)curipos[i].type;
+    save->entries[out].index = idx;
+    save->entries[out].old0  = oldipos[i][0];
+    save->entries[out].old1  = oldipos[i][1];
+    out++;
+  }
+  save->count = out;
+}
+
+void R_LoadInterpolations(const struct r_interp_state *save)
+{
+  uint32_t i;
+
+  R_StopAllInterpolations();
+  if (!movement_smooth || !save)
+    return;
+
+  for (i = 0; i < save->count && i < R_MAX_SAVED_INTERPS; i++)
+  {
+    interpolation_type_e type = (interpolation_type_e)save->entries[i].type;
+    int32_t idx = save->entries[i].index;
+    void *ptr = NULL;
+
+    if (idx < 0)
+      continue;
+    switch (type)
+    {
+      case INTERP_SectorFloor:
+      case INTERP_SectorCeiling:
+      case INTERP_FloorPanning:
+      case INTERP_CeilingPanning:
+      case INTERP_SectorLight:
+        if (sectors && idx < numsectors)
+          ptr = &sectors[idx];
+        break;
+      case INTERP_WallPanning:
+        if (sides && idx < numsides)
+          ptr = &sides[idx];
+        break;
+      case INTERP_Vertex:
+        if (vertexes && idx < numvertexes)
+          ptr = &vertexes[idx];
+        break;
+      default:
+        break;
+    }
+    if (ptr)
+    {
+      int before = numinterpolations;
+      R_SetInterpolation(type, ptr);
+      if (numinterpolations > before)
+      {
+        oldipos[before][0] = save->entries[i].old0;
+        oldipos[before][1] = save->entries[i].old1;
       }
     }
   }

@@ -204,3 +204,23 @@ unsigned int OPL_Queue_Peek(opl_callback_queue_t *queue)
 
     return 0;
 }
+
+int OPL_Queue_FindTime(opl_callback_queue_t *queue, void *data,
+                       unsigned int *time_out)
+{
+    int i;
+
+    if (!queue)
+        return 0;
+
+    for (i = 0; i < queue->num_entries; i++)
+    {
+        if (queue->entries[i].data == data)
+        {
+            if (time_out)
+                *time_out = queue->entries[i].time;
+            return 1;
+        }
+    }
+    return 0;
+}

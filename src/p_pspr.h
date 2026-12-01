@@ -95,6 +95,21 @@ typedef struct
 
 extern psp_inter_t psp_oldpos[][NUMPSPRITES];
 
+struct psp_oldpos_entry
+{
+  fixed_t sx;
+  fixed_t sy;
+  int32_t state_idx;
+};
+
+struct psp_oldpos_state
+{
+  struct psp_oldpos_entry entries[MAXPLAYERS][NUMPSPRITES];
+};
+
+void P_SavePspriteOldPos(struct psp_oldpos_state *save);
+void P_LoadPspriteOldPos(const struct psp_oldpos_state *save);
+
 extern int weapon_preferences[2][NUMWEAPONS+1];      /* killough 5/2/98 */
 int P_WeaponPreferred(int w1, int w2);
 

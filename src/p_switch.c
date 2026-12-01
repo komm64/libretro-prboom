@@ -35,6 +35,7 @@
 #include "w_wad.h"
 #include "r_main.h"
 #include "p_spec.h"
+#include "p_saveg.h"
 #include "g_game.h"
 #include "s_sound.h"
 #include "sounds.h"
@@ -58,6 +59,46 @@ void P_SwitchDeinit(void)
 }
 
 button_t  buttonlist[MAXBUTTONS];
+
+void P_SaveButtons(struct button_save_state *save)
+{
+  int i;
+
+  memset(save, 0, sizeof(*save));
+  for (i = 0; i < MAXBUTTONS && i < P_SAVE_MAXBUTTONS; i++)
+  {
+    if (buttonlist[i].btimer && buttonlist[i].line && lines)
+    {
+      save->entries[i].line_idx = (int32_t)(buttonlist[i].line - lines);
+      save->entries[i].where    = (int32_t)buttonlist[i].where;
+      save->entries[i].btexture = (int32_t)buttonlist[i].btexture;
+      save->entries[i].btimer   = (int32_t)buttonlist[i].btimer;
+    }
+    else
+      save->entries[i].line_idx = -1;
+  }
+}
+
+void P_LoadButtons(const struct button_save_state *save)
+{
+  int i;
+
+  memset(buttonlist, 0, sizeof(buttonlist));
+  if (!save || !lines)
+    return;
+  for (i = 0; i < MAXBUTTONS && i < P_SAVE_MAXBUTTONS; i++)
+  {
+    int32_t idx = save->entries[i].line_idx;
+    if (idx >= 0 && idx < numlines && save->entries[i].btimer > 0)
+    {
+      buttonlist[i].line     = &lines[idx];
+      buttonlist[i].where    = (bwhere_e)save->entries[i].where;
+      buttonlist[i].btexture = (int)save->entries[i].btexture;
+      buttonlist[i].btimer   = (int)save->entries[i].btimer;
+      buttonlist[i].soundorg = (mobj_t *)&lines[idx].soundorg;
+    }
+  }
+}
 
 // Default switch definitions for Doom
 const switchlist_t doom_alphSwitchList[] =

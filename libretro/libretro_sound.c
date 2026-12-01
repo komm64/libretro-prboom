@@ -816,6 +816,18 @@ static void mix_chunk_f32(float *out, int chunk,
    }
 }
 
+static fixed_t sound_sample_acc = 0;
+
+int I_SoundGetSampleAcc(void)
+{
+   return (int)sound_sample_acc;
+}
+
+void I_SoundSetSampleAcc(int acc)
+{
+   sound_sample_acc = (fixed_t)acc;
+}
+
 void I_UpdateSound(void)
 {
    /* Compact list of currently-playing SFX channels, rebuilt each
@@ -834,10 +846,9 @@ void I_UpdateSound(void)
     * engaging the frontend resampler and drifting A/V sync. */
    if (tic_vars.sample_step)
    {
-      static fixed_t sample_acc = 0;
-      sample_acc += tic_vars.sample_step;
-      out_frames  = sample_acc >> FRACBITS;
-      sample_acc &= (FRACUNIT - 1);
+      sound_sample_acc += tic_vars.sample_step;
+      out_frames        = sound_sample_acc >> FRACBITS;
+      sound_sample_acc &= (FRACUNIT - 1);
    }
    else
       out_frames = SAMPLECOUNT_35;
@@ -1063,6 +1074,7 @@ void I_InitSound(void)
   }
 
   I_SetChannels();
+  sound_sample_acc = 0;
 
   if (log_cb)
     log_cb(RETRO_LOG_INFO, "I_InitSound: \n");
@@ -1275,7 +1287,10 @@ int I_MusicUnserialize(const void *src, size_t size)
       {
          if (current_player->unserialize(p + MUSIC_GENERIC_HDR_SIZE,
                                           size - MUSIC_GENERIC_HDR_SIZE) == 1)
+         {
+            music_samples_played = target;
             return 1;
+         }
       }
 
       /* Render-replay fallback using the GMUS sample count.  This
