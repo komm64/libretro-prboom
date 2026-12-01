@@ -414,6 +414,60 @@ void ST_ResetFace(void)
   st_face_priority       = 0;
 }
 
+void ST_Save(struct st_state *save)
+{
+  int i;
+
+  memset(save, 0, sizeof(*save));
+  save->st_clock               = (uint32_t)st_clock;
+  save->st_msgcounter          = (int32_t)st_msgcounter;
+  save->st_chatstate           = (int32_t)st_chatstate;
+  save->st_gamestate           = (int32_t)st_gamestate;
+  save->st_statusbaron         = (int32_t)st_statusbaron;
+  save->st_chat                = (int32_t)st_chat;
+  save->st_oldchat             = (int32_t)st_oldchat;
+  save->st_cursoron            = (int32_t)st_cursoron;
+  save->st_fragscount          = (int32_t)st_fragscount;
+  save->st_oldhealth           = (int32_t)st_oldhealth;
+  save->st_oldarmour           = (int32_t)st_oldarmour;
+  save->st_facecount           = (int32_t)st_facecount;
+  save->st_faceindex           = (int32_t)st_faceindex;
+  save->st_randomnumber        = (int32_t)st_randomnumber;
+  save->st_face_lastattackdown = (int32_t)st_face_lastattackdown;
+  save->st_face_priority       = (int32_t)st_face_priority;
+  save->health_marker          = (int32_t)HealthMarker;
+  save->chain_wiggle           = (int32_t)ChainWiggle;
+  for (i = 0; i < NUMWEAPONS && i < 16; i++)
+    save->oldweaponsowned[i] = oldweaponsowned[i] ? 1 : 0;
+}
+
+void ST_Load(const struct st_state *save)
+{
+  int i;
+
+  st_clock               = (unsigned int)save->st_clock;
+  st_msgcounter          = (int)save->st_msgcounter;
+  st_chatstate           = (st_chatstateenum_t)save->st_chatstate;
+  st_gamestate           = (st_stateenum_t)save->st_gamestate;
+  st_statusbaron         = save->st_statusbaron ? TRUE : FALSE;
+  st_chat                = save->st_chat ? TRUE : FALSE;
+  st_oldchat             = save->st_oldchat ? TRUE : FALSE;
+  st_cursoron            = save->st_cursoron ? TRUE : FALSE;
+  st_fragscount          = (int)save->st_fragscount;
+  st_oldhealth           = (int)save->st_oldhealth;
+  st_oldarmour           = (int)save->st_oldarmour;
+  st_facecount           = (int)save->st_facecount;
+  st_faceindex           = (int)save->st_faceindex;
+  st_randomnumber        = (int)save->st_randomnumber;
+  st_face_lastattackdown = (int)save->st_face_lastattackdown;
+  st_face_priority       = (int)save->st_face_priority;
+  HealthMarker           = (int)save->health_marker;
+  ChainWiggle            = (int)save->chain_wiggle;
+  for (i = 0; i < NUMWEAPONS && i < 16; i++)
+    oldweaponsowned[i] = save->oldweaponsowned[i] ? TRUE : FALSE;
+  st_palette = -1;
+}
+
 void ST_InvalidateBackground(void)
 {
   cached_w       = -1;

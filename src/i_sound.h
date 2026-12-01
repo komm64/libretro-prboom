@@ -174,5 +174,7 @@ int I_MidiLibretroReady(void);
 size_t I_MusicSerializeMaxSize(void);
 size_t I_MusicSerialize(void *dest, size_t cap);
 int    I_MusicUnserialize(const void *src, size_t size);
+int    I_SoundGetSampleAcc(void);
+void   I_SoundSetSampleAcc(int acc);
 
 #endif

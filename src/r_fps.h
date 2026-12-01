@@ -62,5 +62,23 @@ void R_ActivateSectorInterpolations(void);
 void R_ActivateThinkerInterpolations(thinker_t *th);
 void R_StopInterpolationIfNeeded(thinker_t *th);
 
+#define R_MAX_SAVED_INTERPS 64
+
+struct r_interp_entry
+{
+  int32_t type;
+  int32_t index;
+  fixed_t old0;
+  fixed_t old1;
+};
+
+struct r_interp_state
+{
+  uint32_t              count;
+  struct r_interp_entry entries[R_MAX_SAVED_INTERPS];
+};
+
+void R_SaveInterpolations(struct r_interp_state *save);
+void R_LoadInterpolations(const struct r_interp_state *save);
 
 #endif

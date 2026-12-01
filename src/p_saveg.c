@@ -62,6 +62,20 @@ void P_SetSaveBufferEnd(const uint8_t *end)
 // Pads save_p to a 4-byte boundary
 //  so that the load/save works on SGI&Gecko.
 #define PADSAVEP()    do { save_p += (4 - ((uintptr_t) save_p & 3)) & 3; } while (0)
+#define PADSAVEP_WRITE() do { while ((uintptr_t) save_p & 3) *save_p++ = 0; } while (0)
+
+/* Zero runtime-only thinker links, reference count, and trailing struct
+ * padding before serializing a thinker record so archived bytes are
+ * deterministic across loads.  When keep_active_flag is non-zero (for
+ * ceilings/plats that can sit in stasis), encode active-vs-stasis as
+ * non-NULL vs NULL without leaking a live code address. */
+static void P_SanitizeThinker(thinker_t *th, int keep_active_flag)
+{
+  int active = (th->function.arg1 != NULL);
+  memset(th, 0, sizeof(*th));
+  if (keep_active_flag && active)
+    th->function.arg1 = (void (*)(void *))(uintptr_t)1;
+}
 //
 // P_ArchivePlayers
 //
@@ -82,8 +96,16 @@ void P_ArchivePlayers (void)
          * pointers, so the in-buffer member access was misaligned (UBSan;
          * faults on strict-alignment targets).  Bytes written are
          * identical, the savegame format is unchanged. */
-        PADSAVEP();
-        tmp = players[i];
+        PADSAVEP_WRITE();
+        memset(&tmp, 0, sizeof(tmp));
+        memcpy(&tmp, &players[i], sizeof(tmp));
+        tmp.mo            = NULL;
+        tmp.message       = NULL;
+        tmp.attacker      = NULL;
+        tmp.centermessage = NULL;
+        tmp.rain1         = NULL;
+        tmp.rain2         = NULL;
+        tmp.poisoner      = NULL;
         for (j=0; j<NUMPSPRITES; j++)
           if (tmp.psprites[j].state)
             tmp.psprites[j].state =
@@ -114,6 +136,10 @@ void P_UnArchivePlayers (void)
         players[i].mo = NULL;
         players[i].message = NULL;
         players[i].attacker = NULL;
+        players[i].centermessage = NULL;
+        players[i].rain1 = NULL;
+        players[i].rain2 = NULL;
+        players[i].poisoner = NULL;
 
         for (j=0 ; j<NUMPSPRITES ; j++)
           if (players[i]. psprites[j].state)
@@ -152,7 +178,7 @@ void P_ArchiveWorld (void)
 
   CheckSaveGame(size); // killough
 
-  PADSAVEP();                // killough 3/22/98
+  PADSAVEP_WRITE();                // killough 3/22/98
 
   put = (short *)save_p;
 
@@ -395,7 +421,7 @@ void P_ArchiveThinkers (void)
         mobj_t tmp;
 
         *save_p++ = tc_mobj;
-        PADSAVEP();
+        PADSAVEP_WRITE();
 
         /* All pointer->index fixups happen in this aligned local copy,
          * which is then memcpy'd out, instead of patching through a
@@ -404,19 +430,34 @@ void P_ArchiveThinkers (void)
          * misaligned (UBSan; faults on strict-alignment targets).  The
          * emitted bytes -- and therefore the savegame format -- are
          * identical for both layouts. */
+        memset (&tmp, 0, sizeof(tmp));
         memcpy (&tmp, th, sizeof(tmp));
+        P_SanitizeThinker(&tmp.thinker, 0);
+        tmp.snext               = NULL;
+        tmp.sprev               = NULL;
+        tmp.bnext               = NULL;
+        tmp.bprev               = NULL;
+        tmp.subsector           = NULL;
+        tmp.info                = NULL;
+        tmp.validcount          = 0;
+        tmp.touching_sectorlist = NULL;
+        tmp.user_vars           = NULL;
+        tmp.translation         = NULL;
         tmp.state = (state_t *)(tmp.state - states);
 
         if (raven)
         {
-          tmp.touching_sectorlist = NULL;
-          tmp.user_vars = NULL;
-          tmp.translation = NULL;
-
           if (tmp.lastenemy)
             tmp.lastenemy = tmp.lastenemy->thinker.function.arg1 ==
               (void (*)(void *))P_MobjThinker ?
               (mobj_t *) tmp.lastenemy->thinker.prev : NULL;
+        }
+        else
+        {
+          /* Doom writes lastenemy as an index into the trailing 5-word
+           * compatibility block below; null the raw pointer inside the
+           * struct prefix so it does not leak a heap address. */
+          tmp.lastenemy = NULL;
         }
 
         // killough 2/14/98: convert pointers into indices.
@@ -551,10 +592,12 @@ void P_ArchiveThinkers (void)
       {
         acs_t tmp;
 
-        PADSAVEP();
+        PADSAVEP_WRITE();
         /* fixups in an aligned local, then one memcpy out (see the
          * specials archive above) */
+        memset(&tmp, 0, sizeof(tmp));
         memcpy(&tmp, th, sizeof(tmp));
+        P_SanitizeThinker(&tmp.thinker, 0);
 
         if (tmp.activator)
           tmp.activator = tmp.activator->thinker.function.arg1 ==
@@ -702,15 +745,12 @@ void P_UnArchiveThinkers (void)
         memset ((char *)mobj + copied, 0, sizeof(mobj_t) - copied);
       }
       }
+      mobj->touching_sectorlist = NULL;
+      mobj->validcount = 0;
       mobj->state = states + (uintptr_t) mobj->state;
 
       if (mobj->player)
         (mobj->player = &players[(uintptr_t) mobj->player - 1]) -> mo = mobj;
-
-      // avoid glitchy interpolation
-      mobj->PrevX = mobj->x;
-      mobj->PrevY = mobj->y;
-      mobj->PrevZ = mobj->z;
 
       P_SetThingPosition (mobj);
       mobj->info = &mobjinfo[mobj->type];
@@ -1031,10 +1071,11 @@ void P_ArchiveSpecials (void)
           ceiling_t tmp;
         ceiling:                               // killough 2/14/98
           *save_p++ = tc_ceiling;
-          PADSAVEP();
+          PADSAVEP_WRITE();
           /* fixups in an aligned local, then one memcpy out: save_p is
            * only 4-aligned and these structs hold pointers (UBSan) */
           memcpy (&tmp, th, sizeof(tmp));
+          P_SanitizeThinker(&tmp.thinker, 1);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
           memcpy (save_p, &tmp, sizeof(tmp));
           save_p += sizeof(tmp);
@@ -1045,10 +1086,11 @@ void P_ArchiveSpecials (void)
         {
           vldoor_t tmp;
           *save_p++ = tc_door;
-          PADSAVEP();
+          PADSAVEP_WRITE();
           /* fixups in an aligned local, then one memcpy out: save_p is
            * only 4-aligned and these structs hold pointers (UBSan) */
           memcpy (&tmp, th, sizeof(tmp));
+          P_SanitizeThinker(&tmp.thinker, 0);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
           //jff 1/31/98 archive line remembered by door as well
           tmp.line = (line_t *) (tmp.line ? tmp.line-lines : -1);
@@ -1061,10 +1103,11 @@ void P_ArchiveSpecials (void)
         {
           floormove_t tmp;
           *save_p++ = tc_floor;
-          PADSAVEP();
+          PADSAVEP_WRITE();
           /* fixups in an aligned local, then one memcpy out: save_p is
            * only 4-aligned and these structs hold pointers (UBSan) */
           memcpy (&tmp, th, sizeof(tmp));
+          P_SanitizeThinker(&tmp.thinker, 0);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
           memcpy (save_p, &tmp, sizeof(tmp));
           save_p += sizeof(tmp);
@@ -1076,10 +1119,11 @@ void P_ArchiveSpecials (void)
           plat_t tmp;
         plat:   // killough 2/14/98: added fix for original plat height above
           *save_p++ = tc_plat;
-          PADSAVEP();
+          PADSAVEP_WRITE();
           /* fixups in an aligned local, then one memcpy out: save_p is
            * only 4-aligned and these structs hold pointers (UBSan) */
           memcpy (&tmp, th, sizeof(tmp));
+          P_SanitizeThinker(&tmp.thinker, 1);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
           memcpy (save_p, &tmp, sizeof(tmp));
           save_p += sizeof(tmp);
@@ -1090,10 +1134,11 @@ void P_ArchiveSpecials (void)
         {
           lightflash_t tmp;
           *save_p++ = tc_flash;
-          PADSAVEP();
+          PADSAVEP_WRITE();
           /* fixups in an aligned local, then one memcpy out: save_p is
            * only 4-aligned and these structs hold pointers (UBSan) */
           memcpy (&tmp, th, sizeof(tmp));
+          P_SanitizeThinker(&tmp.thinker, 0);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
           memcpy (save_p, &tmp, sizeof(tmp));
           save_p += sizeof(tmp);
@@ -1104,10 +1149,11 @@ void P_ArchiveSpecials (void)
         {
           strobe_t tmp;
           *save_p++ = tc_strobe;
-          PADSAVEP();
+          PADSAVEP_WRITE();
           /* fixups in an aligned local, then one memcpy out: save_p is
            * only 4-aligned and these structs hold pointers (UBSan) */
           memcpy (&tmp, th, sizeof(tmp));
+          P_SanitizeThinker(&tmp.thinker, 0);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
           memcpy (save_p, &tmp, sizeof(tmp));
           save_p += sizeof(tmp);
@@ -1118,10 +1164,11 @@ void P_ArchiveSpecials (void)
         {
           glow_t tmp;
           *save_p++ = tc_glow;
-          PADSAVEP();
+          PADSAVEP_WRITE();
           /* fixups in an aligned local, then one memcpy out: save_p is
            * only 4-aligned and these structs hold pointers (UBSan) */
           memcpy (&tmp, th, sizeof(tmp));
+          P_SanitizeThinker(&tmp.thinker, 0);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
           memcpy (save_p, &tmp, sizeof(tmp));
           save_p += sizeof(tmp);
@@ -1133,10 +1180,11 @@ void P_ArchiveSpecials (void)
         {
           fireflicker_t tmp;
           *save_p++ = tc_flicker;
-          PADSAVEP();
+          PADSAVEP_WRITE();
           /* fixups in an aligned local, then one memcpy out: save_p is
            * only 4-aligned and these structs hold pointers (UBSan) */
           memcpy (&tmp, th, sizeof(tmp));
+          P_SanitizeThinker(&tmp.thinker, 0);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
           memcpy (save_p, &tmp, sizeof(tmp));
           save_p += sizeof(tmp);
@@ -1148,8 +1196,9 @@ void P_ArchiveSpecials (void)
         {
           elevator_t tmp;               //jff 2/22/98
           *save_p++ = tc_elevator;
-          PADSAVEP();
+          PADSAVEP_WRITE();
           memcpy (&tmp, th, sizeof(tmp));
+          P_SanitizeThinker(&tmp.thinker, 0);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
           memcpy (save_p, &tmp, sizeof(tmp));
           save_p += sizeof(tmp);
@@ -1159,9 +1208,12 @@ void P_ArchiveSpecials (void)
       // killough 3/7/98: Scroll effect thinkers
       if (th->function.arg1 == (void (*)(void *))T_Scroll)
         {
+          scroll_t tmp;
           *save_p++ = tc_scroll;
-          memcpy (save_p, th, sizeof(scroll_t));
-          save_p += sizeof(scroll_t);
+          memcpy (&tmp, th, sizeof(tmp));
+          P_SanitizeThinker(&tmp.thinker, 0);
+          memcpy (save_p, &tmp, sizeof(tmp));
+          save_p += sizeof(tmp);
           continue;
         }
 
@@ -1169,9 +1221,13 @@ void P_ArchiveSpecials (void)
 
       if (th->function.arg1 == (void (*)(void *))T_Pusher)
         {
+          pusher_t tmp;
           *save_p++ = tc_pusher;
-          memcpy (save_p, th, sizeof(pusher_t));
-          save_p += sizeof(pusher_t);
+          memcpy (&tmp, th, sizeof(tmp));
+          P_SanitizeThinker(&tmp.thinker, 0);
+          tmp.source = NULL;
+          memcpy (save_p, &tmp, sizeof(tmp));
+          save_p += sizeof(tmp);
           continue;
         }
 
@@ -1182,10 +1238,11 @@ void P_ArchiveSpecials (void)
         {
           plat_t tmp;
           *save_p++ = tc_hexenplat;
-          PADSAVEP();
+          PADSAVEP_WRITE();
           /* fixups in an aligned local, then one memcpy out: save_p is
            * only 4-aligned and these structs hold pointers (UBSan) */
           memcpy (&tmp, th, sizeof(tmp));
+          P_SanitizeThinker(&tmp.thinker, 1);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
           memcpy (save_p, &tmp, sizeof(tmp));
           save_p += sizeof(tmp);
@@ -1197,10 +1254,11 @@ void P_ArchiveSpecials (void)
         {
           pillar_t tmp;
           *save_p++ = tc_pillar;
-          PADSAVEP();
+          PADSAVEP_WRITE();
           /* fixups in an aligned local, then one memcpy out: save_p is
            * only 4-aligned and these structs hold pointers (UBSan) */
           memcpy (&tmp, th, sizeof(tmp));
+          P_SanitizeThinker(&tmp.thinker, 0);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
           memcpy (save_p, &tmp, sizeof(tmp));
           save_p += sizeof(tmp);
@@ -1212,10 +1270,11 @@ void P_ArchiveSpecials (void)
         {
           ceiling_t tmp;
           *save_p++ = tc_hexenceiling;
-          PADSAVEP();
+          PADSAVEP_WRITE();
           /* fixups in an aligned local, then one memcpy out: save_p is
            * only 4-aligned and these structs hold pointers (UBSan) */
           memcpy (&tmp, th, sizeof(tmp));
+          P_SanitizeThinker(&tmp.thinker, 1);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
           memcpy (save_p, &tmp, sizeof(tmp));
           save_p += sizeof(tmp);
@@ -1227,10 +1286,11 @@ void P_ArchiveSpecials (void)
         {
           vldoor_t tmp;
           *save_p++ = tc_hexendoor;
-          PADSAVEP();
+          PADSAVEP_WRITE();
           /* fixups in an aligned local, then one memcpy out: save_p is
            * only 4-aligned and these structs hold pointers (UBSan) */
           memcpy (&tmp, th, sizeof(tmp));
+          P_SanitizeThinker(&tmp.thinker, 0);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
           memcpy (save_p, &tmp, sizeof(tmp));
           save_p += sizeof(tmp);
@@ -1242,10 +1302,11 @@ void P_ArchiveSpecials (void)
         {
           light_t tmp;
           *save_p++ = tc_hexenlight;
-          PADSAVEP();
+          PADSAVEP_WRITE();
           /* fixups in an aligned local, then one memcpy out: save_p is
            * only 4-aligned and these structs hold pointers (UBSan) */
           memcpy (&tmp, th, sizeof(tmp));
+          P_SanitizeThinker(&tmp.thinker, 0);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
           memcpy (save_p, &tmp, sizeof(tmp));
           save_p += sizeof(tmp);
@@ -1257,10 +1318,11 @@ void P_ArchiveSpecials (void)
         {
           planeWaggle_t tmp;
           *save_p++ = tc_floorwaggle;
-          PADSAVEP();
+          PADSAVEP_WRITE();
           /* fixups in an aligned local, then one memcpy out: save_p is
            * only 4-aligned and these structs hold pointers (UBSan) */
           memcpy (&tmp, th, sizeof(tmp));
+          P_SanitizeThinker(&tmp.thinker, 0);
           tmp.sector = (sector_t *)(tmp.sector - sectors);
           memcpy (save_p, &tmp, sizeof(tmp));
           save_p += sizeof(tmp);
@@ -1271,28 +1333,37 @@ void P_ArchiveSpecials (void)
        * pointer, so they need no sector/pointer swizzle -- copy them whole. */
       if (th->function.arg1 == (void (*)(void *))T_RotatePoly)
         {
+          polyevent_t tmp;
           *save_p++ = tc_rotatepoly;
-          PADSAVEP();
-          memcpy (save_p, th, sizeof(polyevent_t));
-          save_p += sizeof(polyevent_t);
+          PADSAVEP_WRITE();
+          memcpy (&tmp, th, sizeof(tmp));
+          P_SanitizeThinker(&tmp.thinker, 0);
+          memcpy (save_p, &tmp, sizeof(tmp));
+          save_p += sizeof(tmp);
           continue;
         }
 
       if (th->function.arg1 == (void (*)(void *))T_MovePoly)
         {
+          polyevent_t tmp;
           *save_p++ = tc_movepoly;
-          PADSAVEP();
-          memcpy (save_p, th, sizeof(polyevent_t));
-          save_p += sizeof(polyevent_t);
+          PADSAVEP_WRITE();
+          memcpy (&tmp, th, sizeof(tmp));
+          P_SanitizeThinker(&tmp.thinker, 0);
+          memcpy (save_p, &tmp, sizeof(tmp));
+          save_p += sizeof(tmp);
           continue;
         }
 
       if (th->function.arg1 == (void (*)(void *))T_PolyDoor)
         {
+          polydoor_t tmp;
           *save_p++ = tc_polydoor;
-          PADSAVEP();
-          memcpy (save_p, th, sizeof(polydoor_t));
-          save_p += sizeof(polydoor_t);
+          PADSAVEP_WRITE();
+          memcpy (&tmp, th, sizeof(tmp));
+          P_SanitizeThinker(&tmp.thinker, 0);
+          memcpy (save_p, &tmp, sizeof(tmp));
+          save_p += sizeof(tmp);
           continue;
         }
     }

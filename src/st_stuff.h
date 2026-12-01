@@ -76,6 +76,32 @@ void ST_InvalidateBackground(void);
 /* Clear the face animation state for the next session. */
 void ST_ResetFace(void);
 
+struct st_state
+{
+  uint32_t st_clock;
+  int32_t  st_msgcounter;
+  int32_t  st_chatstate;
+  int32_t  st_gamestate;
+  int32_t  st_statusbaron;
+  int32_t  st_chat;
+  int32_t  st_oldchat;
+  int32_t  st_cursoron;
+  int32_t  st_fragscount;
+  int32_t  st_oldhealth;
+  int32_t  st_oldarmour;
+  int32_t  st_facecount;
+  int32_t  st_faceindex;
+  int32_t  st_randomnumber;
+  int32_t  st_face_lastattackdown;
+  int32_t  st_face_priority;
+  int32_t  health_marker;
+  int32_t  chain_wiggle;
+  uint8_t  oldweaponsowned[16];
+};
+
+void ST_Save(struct st_state *save);
+void ST_Load(const struct st_state *save);
+
 // States for status bar code.
 typedef enum
 {

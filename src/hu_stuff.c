@@ -393,6 +393,49 @@ static void HU_Stop(void)
   headsupactive = FALSE;
 }
 
+void HU_Save(struct hu_state *save)
+{
+  int i;
+
+  memset(save, 0, sizeof(*save));
+  save->message_on                = message_on ? 1 : 0;
+  save->message_counter           = (int32_t)message_counter;
+  save->message_dontfuckwithme    = message_dontfuckwithme ? 1 : 0;
+  save->message_nottobefuckedwith = message_nottobefuckedwith ? 1 : 0;
+  save->message_cl                = (int32_t)w_message.cl;
+  for (i = 0; i < HU_MAXLINES && i < HU_SAVE_LINES; i++)
+  {
+    int len = w_message.l[i].len;
+    if (len < 0)
+      len = 0;
+    if (len >= HU_SAVE_LINELEN)
+      len = HU_SAVE_LINELEN - 1;
+    if (len > 0)
+      memcpy(save->message_lines[i], w_message.l[i].l, (size_t)len);
+    save->message_lines[i][len] = '\0';
+  }
+}
+
+void HU_Load(const struct hu_state *save)
+{
+  int i;
+
+  message_on                = save->message_on ? TRUE : FALSE;
+  message_counter           = (int)save->message_counter;
+  message_dontfuckwithme    = save->message_dontfuckwithme ? TRUE : FALSE;
+  message_nottobefuckedwith = save->message_nottobefuckedwith ? TRUE : FALSE;
+  if (save->message_cl >= 0 && save->message_cl < HU_MAXLINES)
+    w_message.cl = (int)save->message_cl;
+  for (i = 0; i < HU_MAXLINES && i < HU_SAVE_LINES; i++)
+  {
+    const char *s = save->message_lines[i];
+    HUlib_clearTextLine(&w_message.l[i]);
+    while (*s)
+      HUlib_addCharToTextLine(&w_message.l[i], *s++);
+  }
+  w_message.laston = message_on;
+}
+
 //
 // HU_Start(void)
 //

@@ -138,6 +138,21 @@ int D_PendingLocalTurn(void)
   return sum;
 }
 
+void D_SavePendingTiccmd(int32_t *maketic_out, ticcmd_t *cmd_out)
+{
+  memset(cmd_out, 0, sizeof(*cmd_out));
+  *maketic_out = (int32_t)maketic;
+  if (localcmds && maketic > gametic)
+    *cmd_out = localcmds[(maketic - 1) % BACKUPTICS];
+}
+
+void D_LoadPendingTiccmd(int32_t saved_maketic, const ticcmd_t *saved_cmd)
+{
+  maketic = (int)saved_maketic;
+  if (localcmds && maketic > gametic && saved_cmd)
+    localcmds[(maketic - 1) % BACKUPTICS] = *saved_cmd;
+}
+
 void TryRunTics(void)
 {
   fixed_t overflow = 0;

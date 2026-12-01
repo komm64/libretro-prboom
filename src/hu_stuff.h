@@ -68,6 +68,22 @@ char HU_dequeueChatChar(void);
 void HU_Erase(void);
 void HU_MoveHud(void); // jff 3/9/98 avoid glitch in HUD display
 
+#define HU_SAVE_LINES    4
+#define HU_SAVE_LINELEN  128
+
+struct hu_state
+{
+  int32_t message_on;
+  int32_t message_counter;
+  int32_t message_dontfuckwithme;
+  int32_t message_nottobefuckedwith;
+  int32_t message_cl;
+  char    message_lines[HU_SAVE_LINES][HU_SAVE_LINELEN];
+};
+
+void HU_Save(struct hu_state *save);
+void HU_Load(const struct hu_state *save);
+
 typedef enum {
   hud_off,         /* don't display any HUD */
   hud_compact,     /* place all HUD widgets on lower left side */

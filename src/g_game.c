@@ -2376,8 +2376,13 @@ void (CheckSaveGame)(size_t size, const char* file, int line)
 
   size += 1024;  // breathing room
   if (pos+size > savegamesize)
-    save_p = (savebuffer = realloc(savebuffer,
-           savegamesize += (size+1023) & ~1023)) + pos;
+    {
+      size_t oldsize = savegamesize;
+      savegamesize += (size+1023) & ~1023;
+      savebuffer = realloc(savebuffer, savegamesize);
+      memset(savebuffer + oldsize, 0, savegamesize - oldsize);
+      save_p = savebuffer + pos;
+    }
 }
 
 /* killough 3/22/98: form savegame name in one location
@@ -2406,7 +2411,7 @@ static int G_DoSaveGameToSaveBuffer() {
 
   description = savedescription;
 
-  save_p = savebuffer = malloc(savegamesize);
+  save_p = savebuffer = calloc(1, savegamesize);
 
   CheckSaveGame(SAVESTRINGSIZE+VERSIONSIZE+sizeof(uint64_t));
   memcpy (save_p, description, SAVESTRINGSIZE);
@@ -2591,6 +2596,37 @@ bool G_DoSaveGameToBuffer(void *buf, size_t size) {
   memcpy(savedescription, description_saved, SAVEDESCLEN);
 
   return ok;
+}
+
+void G_SaveExtraState(struct g_extra_state *save)
+{
+  int i;
+
+  memset(save, 0, sizeof(*save));
+  save->paused        = (int32_t)paused;
+  save->usergame      = usergame ? 1 : 0;
+  save->special_event = (int32_t)special_event;
+  save->savegameslot  = (int32_t)savegameslot;
+  save->mousex        = (int32_t)mousex;
+  save->mousey        = (int32_t)mousey;
+  for (i = 0; i < 4; i++)
+    save->mousearray[i] = mousearray[i] ? 1 : 0;
+}
+
+void G_LoadExtraState(const struct g_extra_state *save)
+{
+  int i;
+
+  if (!save)
+    return;
+  paused        = (dbool)save->paused;
+  usergame      = save->usergame ? TRUE : FALSE;
+  special_event = (buttoncode_t)save->special_event;
+  savegameslot  = (uint8_t)save->savegameslot;
+  mousex        = (int)save->mousex;
+  mousey        = (int)save->mousey;
+  for (i = 0; i < 4; i++)
+    mousearray[i] = save->mousearray[i] ? TRUE : FALSE;
 }
 
 static skill_t d_skill;

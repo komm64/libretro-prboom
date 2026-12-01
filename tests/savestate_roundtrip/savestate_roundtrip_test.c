@@ -220,8 +220,9 @@ int main(int argc, char **argv)
    void   (*retro_set_input_state)(retro_input_state_t);
 
    /* Checkpoints: menu (30, 90), early level (185), mid-action tic and
-    * sub-tic frames with movement/turning/firing (229, 230, 231, 285, 340). */
-   static const int rt_points[] = { 30, 90, 185, 229, 230, 231, 285, 340 };
+    * sub-tic frames with movement/turning/firing and delayed thinker
+    * removals (229, 230, 231, 241, 264, 285, 340). */
+   static const int rt_points[] = { 30, 90, 185, 229, 230, 231, 241, 264, 285, 340 };
    static const int br_points[] = { 215, 230, 231, 290, 350 };
    int n_rt = (int)(sizeof(rt_points) / sizeof(rt_points[0]));
    int n_br = (int)(sizeof(br_points) / sizeof(br_points[0]));

@@ -102,6 +102,20 @@ void G_RestartLevel(void); // CPhipps - menu involked level restart
 
 /* Reset session-spanning g_game statics.  Called from D_DoomDeinit. */
 void G_Deinit(void);
+
+struct g_extra_state
+{
+  int32_t paused;
+  int32_t usergame;
+  int32_t special_event;
+  int32_t savegameslot;
+  int32_t mousex;
+  int32_t mousey;
+  uint8_t mousearray[4];
+};
+
+void G_SaveExtraState(struct g_extra_state *save);
+void G_LoadExtraState(const struct g_extra_state *save);
 void G_DoVictory(void);
 void G_BuildTiccmd (ticcmd_t* cmd); // CPhipps - move decl to header
 void G_ChangedPlayerColour(int pn, int cl); // CPhipps - On-the-fly player colour changing

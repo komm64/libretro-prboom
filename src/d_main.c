@@ -513,6 +513,13 @@ void D_InvalidateFrozenView(void)
   frozen_cache_valid = FALSE;
 }
 
+void D_ResetDisplayStateOnLoad(void)
+{
+  frozen_cache_valid = FALSE;
+  oldgamestate       = gamestate;
+  wipegamestate      = gamestate;
+}
+
 void D_FreePageCache(void)
 {
   free(page_cache);

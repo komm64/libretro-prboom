@@ -73,4 +73,22 @@ void P_SetSaveBufferEnd(const uint8_t *end);
 void CheckSaveGame(size_t,const char*, int);              /* killough */
 #define CheckSaveGame(a) (CheckSaveGame)(a, __FILE__, __LINE__)
 
+#define P_SAVE_MAXBUTTONS 16
+
+struct button_save_entry
+{
+  int32_t line_idx;
+  int32_t where;
+  int32_t btexture;
+  int32_t btimer;
+};
+
+struct button_save_state
+{
+  struct button_save_entry entries[P_SAVE_MAXBUTTONS];
+};
+
+void P_SaveButtons(struct button_save_state *save);
+void P_LoadButtons(const struct button_save_state *save);
+
 #endif

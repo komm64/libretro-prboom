@@ -48,14 +48,17 @@
 #include "../src/s_sound.h"
 #include "../src/v_video.h"
 #include "../src/st_stuff.h"
+#include "../src/hu_stuff.h"
 #include "../src/w_wad.h"
 #include "../src/r_draw.h"
 #include "../src/r_main.h"
 #include "../src/doomdef.h"
+#include "../src/p_saveg.h"
 #include "../src/r_filter.h"
 #include "../src/r_fps.h"
 #include "../src/lprintf.h"
 #include "../src/doomstat.h"
+#include "../src/d_net.h"
 #include "../src/m_cheat.h"
 #include "../src/g_game.h"
 #include "../src/wi_stuff.h"
@@ -3141,6 +3144,24 @@ struct extra_serialize {
    * load restores the world and leaves the read head alone, so playback
    * resumes from the wrong place. */
   uint32_t demo_offset;
+  /* Complete simulation and presentation snapshot state so a savestate
+   * round-trips byte-identically and branches identically on reload:
+   * exact basetic (Doom's save only keeps (gametic-basetic)&255),
+   * sub-tic pending input (maketic + localcmds), audio fractional sample
+   * accumulator, renderer fuzz indices, status-bar/HUD/button/interpolation
+   * state that G_InitNew resets during G_DoLoadGameFromBuffer. */
+  int32_t  basetic;
+  int32_t  maketic;
+  ticcmd_t pending_cmd;
+  int32_t  sound_sample_acc;
+  int32_t  fuzzpos;
+  int32_t  tc_fuzzpos;
+  struct g_extra_state     g_extra;
+  struct st_state          st_state;
+  struct hu_state          hu_state;
+  struct button_save_state buttons;
+  struct r_interp_state    interps;
+  struct psp_oldpos_state  psp_oldpos;
 };
 
 size_t retro_serialize_size(void)
@@ -3167,7 +3188,8 @@ size_t retro_serialize_size(void)
     size_t      nthinkers = 0;
     thinker_t  *th;
     for (th = thinkercap.next; th != &thinkercap; th = th->next)
-      nthinkers++;
+      if (th->function.arg1 != (void (*)(void *))P_RemoveThinkerDelayed)
+        nthinkers++;
     {
       size_t est = nthinkers * (sizeof(mobj_t) + 64) * 2
                  + (size_t)numsectors * 64
@@ -3186,6 +3208,14 @@ bool retro_serialize(void *data_, size_t size)
   unsigned i;
   struct extra_serialize *extra = data_;
 
+  if (!data_ || size < sizeof(*extra))
+    return false;
+
+  /* Zero the whole caller buffer first so struct padding, unwritten
+   * fields, trailing music_state slack, and non-level payload bytes are
+   * always deterministic regardless of what the caller's buffer held. */
+  memset(data_, 0, size);
+
   if (gamestate == GS_LEVEL)
   {
      int ret = G_DoSaveGameToBuffer((char *) data_ + sizeof(*extra),
@@ -3201,6 +3231,12 @@ bool retro_serialize(void *data_, size_t size)
         extra->prevangle = viewplayer->prev_viewangle;
         extra->prevpitch = viewplayer->prev_viewpitch;
      }
+
+     ST_Save(&extra->st_state);
+     HU_Save(&extra->hu_state);
+     P_SaveButtons(&extra->buttons);
+     R_SaveInterpolations(&extra->interps);
+     P_SavePspriteOldPos(&extra->psp_oldpos);
   }
 
   extra->gametic     = gametic;
@@ -3234,7 +3270,13 @@ bool retro_serialize(void *data_, size_t size)
     size_t n = I_MusicSerialize(extra->music_state, sizeof extra->music_state);
     extra->music_state_size = (uint32_t)n;
   }
-  extra->demo_offset = G_DemoReadOffset();
+  extra->demo_offset      = G_DemoReadOffset();
+  extra->basetic          = (int32_t)basetic;
+  D_SavePendingTiccmd(&extra->maketic, &extra->pending_cmd);
+  extra->sound_sample_acc = (int32_t)I_SoundGetSampleAcc();
+  extra->fuzzpos          = (int32_t)R_GetFuzzPos();
+  extra->tc_fuzzpos       = (int32_t)R_GetTCFuzzPos();
+  G_SaveExtraState(&extra->g_extra);
   return true;
 }
 
@@ -3242,14 +3284,29 @@ bool retro_unserialize(const void *data_, size_t size)
 {
   const struct extra_serialize *extra = data_;
   int gameless = 0;
+  int old_gametic = gametic;
+
+  if (!data_ || size < sizeof(extra->extra_size) || extra->extra_size > size)
+    return false;
+
   if (extra->extra_size == sizeof(*extra))
     gameless = (extra->gamestate != GS_LEVEL);
   if (!gameless)
   {
-     int ret = G_DoLoadGameFromBuffer((char *) data_ + extra->extra_size,
+     int ret;
+     /* Restore gametic before loading the Doom save buffer: G_DoLoadGameFromSaveBuffer
+      * computes basetic = gametic - *save_p++, which otherwise uses the
+      * pre-load gametic and corrupts (gametic - basetic). */
+     if (extra->extra_size == sizeof(*extra))
+        gametic = extra->gametic;
+
+     ret = G_DoLoadGameFromBuffer((char *) data_ + extra->extra_size,
            size - extra->extra_size);
      if (!ret)
+     {
+        gametic = old_gametic;
         return false;
+     }
 
      if (viewplayer && viewplayer->mo)
      {
@@ -3264,7 +3321,9 @@ bool retro_unserialize(const void *data_, size_t size)
   if (extra->extra_size == sizeof(*extra))
   {
      unsigned i;
-     gametic = maketic = extra->gametic;
+     gametic = extra->gametic;
+     basetic = (int)extra->basetic;
+     D_LoadPendingTiccmd(extra->maketic, &extra->pending_cmd);
      gameaction = extra->gameaction;
      turnheld = extra->turnheld;
      autorun = extra->autorun;
@@ -3291,7 +3350,20 @@ bool retro_unserialize(const void *data_, size_t size)
          extra->music_state_size <= sizeof extra->music_state)
         (void)I_MusicUnserialize(extra->music_state, extra->music_state_size);
 
+     I_SoundSetSampleAcc((int)extra->sound_sample_acc);
+     R_SetFuzzPos((int)extra->fuzzpos);
+     R_SetTCFuzzPos((int)extra->tc_fuzzpos);
+     G_LoadExtraState(&extra->g_extra);
+     if (!gameless)
+     {
+        ST_Load(&extra->st_state);
+        HU_Load(&extra->hu_state);
+        P_LoadButtons(&extra->buttons);
+        R_LoadInterpolations(&extra->interps);
+        P_LoadPspriteOldPos(&extra->psp_oldpos);
+     }
      G_SetDemoReadOffset(extra->demo_offset);
+     D_ResetDisplayStateOnLoad();
   }
 
   return true;
