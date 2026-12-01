@@ -21,10 +21,13 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <process.h>
 #define LIB_OPEN(p)    ((void*)LoadLibraryA(p))
 #define LIB_SYM(h, n)  ((void*)GetProcAddress((HMODULE)(h), n))
 #else
 #include <dlfcn.h>
+#include <unistd.h>
+#include <sys/wait.h>
 #define LIB_OPEN(p)    dlopen(p, RTLD_NOW)
 #define LIB_SYM(h, n)  dlsym(h, n)
 #endif
@@ -200,6 +203,307 @@ static int compare_buffers(const char *label, const uint8_t *a, size_t sa,
    if (!n) { fprintf(stderr, "missing %s\n", #n); return 2; } \
 } while (0)
 
+static int write_blob(const char *path, const void *buf, size_t len)
+{
+   FILE *fp = fopen(path, "wb");
+   if (!fp)
+      return 0;
+   if (len > 0 && fwrite(buf, 1, len, fp) != len)
+   {
+      fclose(fp);
+      return 0;
+   }
+   return fclose(fp) == 0;
+}
+
+static uint8_t *read_blob(const char *path, size_t *len_out)
+{
+   FILE *fp = fopen(path, "rb");
+   long sz;
+   uint8_t *buf;
+
+   if (!fp)
+      return NULL;
+   if (fseek(fp, 0, SEEK_END) != 0)
+   {
+      fclose(fp);
+      return NULL;
+   }
+   sz = ftell(fp);
+   if (sz < 0 || fseek(fp, 0, SEEK_SET) != 0)
+   {
+      fclose(fp);
+      return NULL;
+   }
+   buf = (uint8_t*)malloc((size_t)(sz > 0 ? sz : 1));
+   if (!buf)
+   {
+      fclose(fp);
+      return NULL;
+   }
+   if (sz > 0 && fread(buf, 1, (size_t)sz, fp) != (size_t)sz)
+   {
+      free(buf);
+      fclose(fp);
+      return NULL;
+   }
+   fclose(fp);
+   *len_out = (size_t)sz;
+   return buf;
+}
+
+static int run_cold_check(const char *core_path, const char *iwad_path,
+      const char *state_path, int warmup_frames, int start_frame,
+      const char *end_state_path, const char *hashes_path)
+{
+   void *h;
+   struct retro_game_info info;
+   void   (*retro_init)(void);
+   void   (*retro_deinit)(void);
+   void   (*retro_run)(void);
+   size_t (*retro_serialize_size)(void);
+   bool   (*retro_serialize)(void*, size_t);
+   bool   (*retro_unserialize)(const void*, size_t);
+   bool   (*retro_load_game)(const struct retro_game_info*);
+   void   (*retro_unload_game)(void);
+   void   (*retro_set_environment)(retro_environment_t);
+   void   (*retro_set_video_refresh)(retro_video_refresh_t);
+   void   (*retro_set_audio_sample)(retro_audio_sample_t);
+   void   (*retro_set_audio_sample_batch)(retro_audio_sample_batch_t);
+   void   (*retro_set_input_poll)(retro_input_poll_t);
+   void   (*retro_set_input_state)(retro_input_state_t);
+   uint8_t *s0 = NULL, *s_after = NULL, *s_cont = NULL, *s_load = NULL;
+   uint8_t *h_raw = NULL;
+   size_t sz0 = 0, sz_after = 0, sz_cont = 0, sz_load = 0, h_len = 0;
+   unsigned long h_cont[BRANCH_FRAMES];
+   unsigned long h_load[BRANCH_FRAMES];
+   int k, vdiffs = 0, first_vdiff = -1, failures = 0;
+   char label[96];
+
+   s0 = read_blob(state_path, &sz0);
+   s_cont = read_blob(end_state_path, &sz_cont);
+   h_raw = read_blob(hashes_path, &h_len);
+   if (!s0 || !s_cont || !h_raw || h_len != sizeof(h_cont))
+   {
+      fprintf(stderr, "cold-check: failed to read input blobs\n");
+      free(s0); free(s_cont); free(h_raw);
+      return 2;
+   }
+   memcpy(h_cont, h_raw, sizeof(h_cont));
+   free(h_raw);
+
+   h = LIB_OPEN(core_path);
+   if (!h)
+   {
+      fprintf(stderr, "cold-check: failed to load %s\n", core_path);
+      free(s0); free(s_cont);
+      return 2;
+   }
+
+   SYM(h, retro_init);
+   SYM(h, retro_deinit);
+   SYM(h, retro_run);
+   SYM(h, retro_serialize_size);
+   SYM(h, retro_serialize);
+   SYM(h, retro_unserialize);
+   SYM(h, retro_load_game);
+   SYM(h, retro_unload_game);
+   SYM(h, retro_set_environment);
+   SYM(h, retro_set_video_refresh);
+   SYM(h, retro_set_audio_sample);
+   SYM(h, retro_set_audio_sample_batch);
+   SYM(h, retro_set_input_poll);
+   SYM(h, retro_set_input_state);
+
+   retro_set_environment(environ_cb);
+   retro_set_video_refresh(video_refresh);
+   retro_set_audio_sample(audio_sample);
+   retro_set_audio_sample_batch(audio_batch);
+   retro_set_input_poll(input_poll);
+   retro_set_input_state(input_state);
+
+   retro_init();
+
+   memset(&info, 0, sizeof(info));
+   info.path = iwad_path;
+   if (!retro_load_game(&info))
+   {
+      fprintf(stderr, "cold-check: retro_load_game failed for %s\n", iwad_path);
+      retro_deinit();
+      free(s0); free(s_cont);
+      return 2;
+   }
+
+   /* Optionally run menu/title frames before loading the level savestate:
+    * no GS_LEVEL frame has been rendered yet (viewplayer is still NULL). */
+   cur_buttons = 0;
+   for (k = 0; k < warmup_frames; k++)
+      retro_run();
+
+   if (!retro_unserialize(s0, sz0))
+   {
+      printf("FAIL [cold-rt frame %d warmup %d]: retro_unserialize failed\n",
+            start_frame, warmup_frames);
+      failures++;
+      goto done;
+   }
+
+   sz_after = retro_serialize_size();
+   s_after = (uint8_t*)malloc(sz_after);
+   if (!s_after)
+   {
+      failures = 2;
+      goto done;
+   }
+   memset(s_after, 0x55, sz_after);
+   if (!retro_serialize(s_after, sz_after))
+   {
+      printf("FAIL [cold-rt frame %d warmup %d]: retro_serialize failed\n",
+            start_frame, warmup_frames);
+      failures++;
+      goto done;
+   }
+   sprintf(label, "cold-rt frame %d warmup %d", start_frame, warmup_frames);
+   if (compare_buffers(label, s0, sz0, s_after, sz_after) != 0)
+      failures++;
+   else
+      printf("OK   [%s]: %lu bytes identical\n", label, (unsigned long)sz0);
+
+   for (k = 0; k < BRANCH_FRAMES; k++)
+   {
+      cur_buttons = scripted_buttons(start_frame + 1 + k);
+      retro_run();
+      h_load[k] = cur_frame_hash;
+   }
+   sz_load = retro_serialize_size();
+   s_load = (uint8_t*)malloc(sz_load);
+   if (!s_load)
+   {
+      failures = 2;
+      goto done;
+   }
+   memset(s_load, 0x33, sz_load);
+   if (!retro_serialize(s_load, sz_load))
+   {
+      printf("FAIL [cold-branch frame %d warmup %d]: retro_serialize failed\n",
+            start_frame, warmup_frames);
+      failures++;
+      goto done;
+   }
+
+   for (k = 0; k < BRANCH_FRAMES; k++)
+   {
+      if (h_cont[k] != h_load[k])
+      {
+         if (first_vdiff < 0)
+            first_vdiff = k;
+         vdiffs++;
+      }
+   }
+   if (vdiffs > 0)
+   {
+      printf("FAIL [cold-branch video frame %d+%d warmup %d]: %d/%d frames differ "
+             "(first at +%d: %08lx vs %08lx)\n",
+             start_frame, BRANCH_FRAMES, warmup_frames, vdiffs, BRANCH_FRAMES,
+             first_vdiff, h_cont[first_vdiff], h_load[first_vdiff]);
+      failures++;
+   }
+
+   sprintf(label, "cold-branch state frame %d+%d warmup %d",
+         start_frame, BRANCH_FRAMES, warmup_frames);
+   if (compare_buffers(label, s_cont, sz_cont, s_load, sz_load) != 0)
+      failures++;
+   else if (vdiffs == 0)
+      printf("OK   [cold-branch frame %d+%d warmup %d]: %d video frames & %lu state bytes identical\n",
+            start_frame, BRANCH_FRAMES, warmup_frames, BRANCH_FRAMES,
+            (unsigned long)sz_cont);
+
+done:
+   retro_unload_game();
+   retro_deinit();
+   free(s0);
+   free(s_after);
+   free(s_cont);
+   free(s_load);
+   return failures ? 1 : 0;
+}
+
+static int spawn_cold_check(const char *self, const char *core_path,
+      const char *iwad_path, int start_frame, int warmup_frames,
+      const uint8_t *s0, size_t sz0,
+      const uint8_t *s_cont, size_t sz_cont,
+      const unsigned long *h_cont, size_t h_bytes)
+{
+   char p_s0[128], p_end[128], p_hash[128];
+   char s_warm[32], s_frame[32];
+   int rc = 1;
+
+   sprintf(p_s0,   ".cold_rt_%d_%d_s0.bin", start_frame, warmup_frames);
+   sprintf(p_end,  ".cold_rt_%d_%d_end.bin", start_frame, warmup_frames);
+   sprintf(p_hash, ".cold_rt_%d_%d_hash.bin", start_frame, warmup_frames);
+   sprintf(s_warm, "%d", warmup_frames);
+   sprintf(s_frame, "%d", start_frame);
+
+   if (!write_blob(p_s0, s0, sz0) ||
+       !write_blob(p_end, s_cont, sz_cont) ||
+       !write_blob(p_hash, h_cont, h_bytes))
+   {
+      fprintf(stderr, "failed to write temp blobs for cold check\n");
+      remove(p_s0); remove(p_end); remove(p_hash);
+      return 1;
+   }
+
+   fflush(stdout);
+   fflush(stderr);
+#ifdef _WIN32
+   {
+      const char *cargv[10];
+      cargv[0] = self;
+      cargv[1] = "--cold-check";
+      cargv[2] = core_path;
+      cargv[3] = iwad_path;
+      cargv[4] = p_s0;
+      cargv[5] = s_warm;
+      cargv[6] = s_frame;
+      cargv[7] = p_end;
+      cargv[8] = p_hash;
+      cargv[9] = NULL;
+      rc = (int)_spawnv(_P_WAIT, self, cargv);
+   }
+#else
+   {
+      pid_t pid = fork();
+      if (pid == 0)
+      {
+         char *cargv[10];
+         cargv[0] = (char*)self;
+         cargv[1] = (char*)"--cold-check";
+         cargv[2] = (char*)core_path;
+         cargv[3] = (char*)iwad_path;
+         cargv[4] = p_s0;
+         cargv[5] = s_warm;
+         cargv[6] = s_frame;
+         cargv[7] = p_end;
+         cargv[8] = p_hash;
+         cargv[9] = NULL;
+         execv(self, cargv);
+         _exit(127);
+      }
+      else if (pid > 0)
+      {
+         int status = 0;
+         if (waitpid(pid, &status, 0) == pid && WIFEXITED(status))
+            rc = WEXITSTATUS(status);
+      }
+   }
+#endif
+
+   remove(p_s0);
+   remove(p_end);
+   remove(p_hash);
+   return rc;
+}
+
 int main(int argc, char **argv)
 {
    void *h;
@@ -228,13 +532,26 @@ int main(int argc, char **argv)
    int n_br = (int)(sizeof(br_points) / sizeof(br_points[0]));
    int f, c, failures = 0;
 
+   if (getenv("PRB_VERBOSE"))
+      verbose = 1;
+
+   if (argc >= 2 && strcmp(argv[1], "--cold-check") == 0)
+   {
+      if (argc < 9)
+      {
+         fprintf(stderr, "usage: %s --cold-check <core> <iwad> <s0> <warmup> <frame> <end> <hashes>\n",
+               argv[0]);
+         return 2;
+      }
+      return run_cold_check(argv[2], argv[3], argv[4], atoi(argv[5]),
+            atoi(argv[6]), argv[7], argv[8]);
+   }
+
    if (argc < 3)
    {
       fprintf(stderr, "usage: %s <core> <iwad>\n", argv[0]);
       return 2;
    }
-   if (getenv("PRB_VERBOSE"))
-      verbose = 1;
 
    h = LIB_OPEN(argv[1]);
    if (!h)
@@ -440,6 +757,18 @@ int main(int argc, char **argv)
             else if (vdiffs == 0)
                printf("OK   [branch frame %d+%d]: %d video frames & %lu state bytes identical\n",
                       f, BRANCH_FRAMES, BRANCH_FRAMES, (unsigned long)sz_cont);
+
+            /* Cold-core round-trip & branch check in a fresh process where no
+             * GS_LEVEL frame has rendered yet (viewplayer == NULL): test both
+             * immediate load right after retro_load_game (warmup 0) and load
+             * after menu/title frames (warmup 10). */
+            if (f == 230 || f == 290)
+            {
+               int warmup = (f == 230) ? 0 : 10;
+               if (spawn_cold_check(argv[0], argv[1], argv[2], f, warmup,
+                        s0, sz0, s_cont, sz_cont, h_cont, sizeof(h_cont)) != 0)
+                  failures++;
+            }
 
             /* Restore s0 so the main timeline continues cleanly from frame f */
             if (!retro_unserialize(s0, sz0))

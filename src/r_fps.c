@@ -167,6 +167,7 @@ void R_ResetViewInterpolation ()
 
 static void R_CopyInterpToOld (int i)
 {
+  oldipos[i][1] = 0;
   switch (curipos[i].type)
   {
   case INTERP_SectorFloor:

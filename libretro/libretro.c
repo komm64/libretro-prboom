@@ -3223,13 +3223,21 @@ bool retro_serialize(void *data_, size_t size)
      if (!ret)
         return false;
 
-     if (viewplayer && viewplayer->mo)
      {
-        extra->prevx = viewplayer->mo->PrevX;
-        extra->prevy = viewplayer->mo->PrevY;
-        extra->prevz = viewplayer->prev_viewz;
-        extra->prevangle = viewplayer->prev_viewangle;
-        extra->prevpitch = viewplayer->prev_viewpitch;
+        /* Use players[displayplayer] directly rather than the renderer-cached
+         * viewplayer pointer, which stays NULL until R_RenderPlayerView has
+         * rendered a level frame (e.g. a cold core loading a level savestate
+         * and immediately re-serializing). */
+        player_t *vp = (displayplayer >= 0 && displayplayer < MAXPLAYERS)
+           ? &players[displayplayer] : NULL;
+        if (vp && vp->mo)
+        {
+           extra->prevx = vp->mo->PrevX;
+           extra->prevy = vp->mo->PrevY;
+           extra->prevz = vp->prev_viewz;
+           extra->prevangle = vp->prev_viewangle;
+           extra->prevpitch = vp->prev_viewpitch;
+        }
      }
 
      ST_Save(&extra->st_state);
@@ -3308,13 +3316,17 @@ bool retro_unserialize(const void *data_, size_t size)
         return false;
      }
 
-     if (viewplayer && viewplayer->mo)
      {
-        viewplayer->mo->PrevX = extra->prevx;
-        viewplayer->mo->PrevY = extra->prevy;
-        viewplayer->prev_viewz = extra->prevz;
-        viewplayer->prev_viewangle = extra->prevangle;
-        viewplayer->prev_viewpitch = extra->prevpitch;
+        player_t *vp = (displayplayer >= 0 && displayplayer < MAXPLAYERS)
+           ? &players[displayplayer] : NULL;
+        if (vp && vp->mo)
+        {
+           vp->mo->PrevX = extra->prevx;
+           vp->mo->PrevY = extra->prevy;
+           vp->prev_viewz = extra->prevz;
+           vp->prev_viewangle = extra->prevangle;
+           vp->prev_viewpitch = extra->prevpitch;
+        }
      }
   }
 

@@ -518,6 +518,8 @@ void D_ResetDisplayStateOnLoad(void)
   frozen_cache_valid = FALSE;
   oldgamestate       = gamestate;
   wipegamestate      = gamestate;
+  if (gamestate != GS_DEMOSCREEN)
+    advancedemo      = FALSE;
 }
 
 void D_FreePageCache(void)
